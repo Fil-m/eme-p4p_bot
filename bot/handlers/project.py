@@ -4,7 +4,7 @@ Handlers for project creation and management.
 
 import logging
 from datetime import datetime
-from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler, CommandHandler, MessageHandler, filters, CallbackQueryHandler
 
 from bot.middleware.db import db_session
@@ -27,7 +27,11 @@ EDIT_TITLE, EDIT_DESC, EDIT_DATE = range(10, 13)
 @db_session
 async def start_new_project(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, **kwargs):
     """Starts the project creation wizard."""
-    await update.message.reply_text(
+    message = update.effective_message
+    if update.callback_query:
+        await update.callback_query.answer()
+    
+    await message.reply_text(
         "✨ **Створення нового проекту**\n\n"
         "Давай дамо назву твоїй подій (наприклад: *Шашлики на природі* або *День народження*).",
         parse_mode="Markdown",
@@ -291,7 +295,7 @@ async def handle_std_category(update: Update, context: ContextTypes.DEFAULT_TYPE
     )
 
 @db_session
-async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, project_id=None, **kwargs):
     """
     Shows all items in the project grouped by categories.
     Callback data: proj_items_{project_id}
@@ -299,7 +303,8 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
     query = update.callback_query
     await query.answer()
     
-    project_id = int(query.data.split("_")[-1])
+    if project_id is None:
+        project_id = int(query.data.split("_")[-1])
     
     from database.crud import get_project_by_id, get_category_items, get_user_basket, get_item_claims
     from bot.utils.helpers import format_quantity, format_money
@@ -395,7 +400,7 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
     )
 
 @db_session
-async def view_basket(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+async def view_basket(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, project_id=None, **kwargs):
     """
     Shows items in the user's basket for a project.
     Callback data: proj_basket_{project_id}
@@ -403,7 +408,8 @@ async def view_basket(update: Update, context: ContextTypes.DEFAULT_TYPE, user=N
     query = update.callback_query
     await query.answer()
     
-    project_id = int(query.data.split("_")[-1])
+    if project_id is None:
+        project_id = int(query.data.split("_")[-1])
     
     from database.crud import get_user_basket
     from bot.keyboards.project import get_basket_keyboard
@@ -467,10 +473,11 @@ async def add_to_basket_action(update: Update, context: ContextTypes.DEFAULT_TYP
         claim_type=ClaimType.WILL_BUY,
         estimated_cost=item.estimated_cost
     )
+    await session.commit()  # Commit changes before re-querying
     
     await query.answer("✅ Додано в кошик!", show_alert=True)
     # Refresh items view
-    await view_project_items(update, context, user=user, session=session, **kwargs)
+    await view_project_items(update, context, user=user, session=session, project_id=project_id, **kwargs)
 
 @db_session
 async def clear_basket_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
@@ -485,9 +492,10 @@ async def clear_basket_action(update: Update, context: ContextTypes.DEFAULT_TYPE
     
     from database.crud import clear_user_basket
     await clear_user_basket(session, user.id)
+    await session.commit()  # Commit changes before re-querying
     
     await query.answer("🧹 Кошик очищено", show_alert=True)
-    await view_basket(update, context, user=user, session=session, **kwargs)
+    await view_basket(update, context, user=user, session=session, project_id=project_id, **kwargs)
 @db_session
 async def basket_confirm_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
     """
@@ -513,6 +521,7 @@ async def basket_confirm_action(update: Update, context: ContextTypes.DEFAULT_TY
         
     # Clear the basket
     await clear_user_basket(session, user.id)
+    await session.commit()  # Commit claims and basket clearing
     
     await query.edit_message_text(
         "🎉 **Вітаємо!**\n\nТвій внесок підтверджено. Ти взяв на себе зобов'язання виконати ці пункти.\n"
@@ -522,7 +531,7 @@ async def basket_confirm_action(update: Update, context: ContextTypes.DEFAULT_TY
     )
 
 @db_session
-async def view_user_claims(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+async def view_user_claims(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, project_id=None, **kwargs):
     """
     Shows all claims the user has for a project.
     Callback data: proj_claims_{project_id}
@@ -530,7 +539,8 @@ async def view_user_claims(update: Update, context: ContextTypes.DEFAULT_TYPE, u
     query = update.callback_query
     await query.answer()
     
-    project_id = int(query.data.split("_")[-1])
+    if project_id is None:
+        project_id = int(query.data.split("_")[-1])
     
     from database.crud import get_user_claims
     from bot.keyboards.project import get_claims_list_keyboard
@@ -587,7 +597,7 @@ async def claim_done_action(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         else:
             await query.answer("✅ Завдання відмічено як виконане! Тепер потрібне підтвердження свідків.", show_alert=True)
     
-    await view_user_claims(update, context, user=user, session=session, **kwargs)
+    await view_user_claims(update, context, user=user, session=session, project_id=project_id, **kwargs)
 
 @db_session
 async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
@@ -632,7 +642,7 @@ async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE
     else:
         await query.answer("✅ Твій голос враховано! Потрібно більше свідків.", show_alert=True)
         
-    await view_project_items(update, context, user=user, session=session, **kwargs)
+    await view_project_items(update, context, user=user, session=session, project_id=project_id, **kwargs)
 
 @db_session
 async def view_project_info(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
@@ -646,15 +656,17 @@ async def view_project_info(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     project_id = int(query.data.split("_")[-1])
     
     from database.crud import get_project_by_id, get_project_participants
+    from bot.utils.helpers import format_datetime, escape_markdown
+    
     project = await get_project_by_id(session, project_id)
     participants = await get_project_participants(session, project_id)
     
     text = (
         f"ℹ️ **Інформація про проект**\n\n"
-        f"📌 **{project.title}**\n"
-        f"📝 {project.description or 'Опис відсутній'}\n"
+        f"📌 **{escape_markdown(project.title)}**\n"
+        f"📝 {escape_markdown(project.description) if project.description else 'Опис відсутній'}\n"
         f"📅 Дата: {format_datetime(project.event_date)}\n"
-        f"👤 Організатор: {project.creator.first_name}\n\n"
+        f"👤 Організатор: {escape_markdown(project.creator.first_name)}\n\n"
         f"👥 **Учасники ({len(participants)}):**\n"
     )
     
@@ -982,6 +994,7 @@ async def handle_item_verification(update: Update, context: ContextTypes.DEFAULT
     
     verify_type = query.data.replace("verify_", "")
     project_id = context.user_data['active_project_id']
+    user = kwargs.get('user')
     
     from database.crud import create_item
     from bot.keyboards.project import get_project_management_keyboard
@@ -996,13 +1009,52 @@ async def handle_item_verification(update: Update, context: ContextTypes.DEFAULT
         # verification logic to be enhanced in models/crud later
     )
     
-    await query.edit_message_text(
-        f"✅ Предмет **{context.user_data['item_name']}** успішно додано до проекту!",
-        parse_mode="Markdown",
-        reply_markup=get_project_management_keyboard(project_id)
-    )
+    await query.answer(f"✅ Предмет {context.user_data['item_name']} успішно додано!", show_alert=True)
     
     context.user_data.clear()
+    
+    # Redirect to project dashboard instead of management
+    # Borrowing logic from view_project_dashboard but skipping the query.answer() as we just did one
+    from database.crud import get_project_by_id, get_project_financial_stats, get_user_basket, get_project_claims
+    from bot.keyboards.project import get_project_dashboard_keyboard
+    from bot.utils.helpers import format_datetime, format_money, escape_markdown
+    from database.models import ClaimStatus
+    
+    project = await get_project_by_id(session, project_id)
+    stats = await get_project_financial_stats(session, project_id)
+    basket_items = await get_user_basket(session, user.id)
+    basket_count = len(basket_items)
+    
+    is_creator = project.creator_id == user.id
+    total_items_count = sum(len(c.items) for c in project.categories)
+    verified_claims = await get_project_claims(session, project_id, status=ClaimStatus.VERIFIED)
+    
+    progress = 0
+    if total_items_count > 0:
+        progress = int((len(verified_claims) / total_items_count) * 100)
+    
+    text = (
+        f"🎉 **{escape_markdown(project.title)}**\n"
+        f"📅 Дата: {format_datetime(project.event_date)}\n"
+        f"👤 Створив: {escape_markdown(project.creator.first_name)}\n"
+        f"🔑 Код: `{project.invite_code}`\n\n"
+        f"━━━━━━━━━━━━━━━━━\n"
+        f"📊 **ПРОГРЕС**\n"
+        f"Завдань: {progress}%\n"
+        f"Зібрано: {format_money(stats['total_contributions'])}\n"
+        f"Витрачено (підтв.): {format_money(stats['total_verified_purchases'])}\n"
+        f"━━━━━━━━━━━━━━━━━\n"
+    )
+    
+    if total_items_count == 0:
+        text += "📦 Жодних елементів ще не додано."
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=get_project_dashboard_keyboard(project_id, is_creator, basket_count)
+    )
+    
     return ConversationHandler.END
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1028,7 +1080,10 @@ add_item_handler = ConversationHandler(
 
 # Define the ConversationHandler (existing)
 new_project_handler = ConversationHandler(
-    entry_points=[CommandHandler("new", start_new_project)],
+    entry_points=[
+        CommandHandler("new", start_new_project),
+        CallbackQueryHandler(start_new_project, pattern="^proj_new$")
+    ],
     states={
         TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_title)],
         DESCRIPTION: [MessageHandler(filters.TEXT | filters.COMMAND, get_description)],
@@ -1036,3 +1091,97 @@ new_project_handler = ConversationHandler(
     },
     fallbacks=[CommandHandler("cancel", cancel)],
 )
+
+@db_session
+async def view_project_settings(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows project settings.
+    Callback data: proj_settings_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    await query.edit_message_text(
+        "⚙️ **Налаштування проекту**\n\n"
+        "Цей розділ наразі знаходиться у розробці. 🛠️\n\n"
+        "Тут можна буде налаштувати:\n"
+        "• Хто може додавати предмети\n"
+        "• Чи потрібна верифікація для всіх витрат\n"
+        "• Колірну схему проектів\n"
+        "• Повідомлення про зміни",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔙 Назад до проекту", callback_data=f"proj_view_{project_id}")]
+        ])
+    )
+
+@db_session
+async def view_delete_list(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, project_id=None, **kwargs):
+    """
+    Shows a list of items to delete.
+    Callback data: item_del_list_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    if project_id is None:
+        project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import get_project_by_id, get_category_items
+    from bot.keyboards.project import get_delete_list_keyboard, get_project_management_keyboard
+    
+    project = await get_project_by_id(session, project_id)
+    if not project:
+        await query.edit_message_text("❌ Проект не знайдено.")
+        return
+
+    # Collect all items
+    all_items = []
+    for category in project.categories:
+        items = await get_category_items(session, category.id)
+        all_items.extend(items)
+        
+    if not all_items:
+        await query.edit_message_text(
+            "🗑️ **Видалення елементів**\n\nУ цьому проекті немає елементів для видалення.",
+            parse_mode="Markdown",
+            reply_markup=get_project_management_keyboard(project_id)
+        )
+        return
+
+    await query.edit_message_text(
+        "🗑️ **Видалення елементів**\n\nНатисніть на елемент, щоб видалити його безповоротно:",
+        parse_mode="Markdown",
+        reply_markup=get_delete_list_keyboard(project_id, all_items)
+    )
+
+@db_session
+async def item_delete_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Deletes an item.
+    Callback data: item_del_{project_id}_{item_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    parts = query.data.split("_")
+    project_id = int(parts[2])
+    item_id = int(parts[3])
+    
+    from database.crud import delete_item, get_item_by_id
+    
+    # Check item existence first to get name for message
+    item = await get_item_by_id(session, item_id)
+    item_name = item.name if item else "Предмет"
+    
+    success = await delete_item(session, item_id)
+    
+    if success:
+        await session.commit()
+        await query.answer(f"✅ {item_name} видалено!", show_alert=True)
+        # Refresh the list
+        await view_delete_list(update, context, user=user, session=session, project_id=project_id, **kwargs)
+    else:
+        await query.answer("❌ Не вдалося видалити предмет.", show_alert=True)

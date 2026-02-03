@@ -124,9 +124,30 @@ class User(Base):
     verification_confirmations: Mapped[List["VerificationConfirmation"]] = relationship(
         "VerificationConfirmation", back_populates="witness", cascade="all, delete-orphan"
     )
+    participated_projects: Mapped[List["ProjectParticipant"]] = relationship(
+        "ProjectParticipant", back_populates="user", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<User {self.telegram_id} (@{self.username})>"
+
+
+class ProjectParticipant(Base):
+    """Explicit link between an user and a project they joined."""
+    __tablename__ = "project_participants"
+    
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    joined_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    
+    # Relationships
+    project: Mapped["Project"] = relationship("Project", back_populates="participants")
+    user: Mapped["User"] = relationship("User", back_populates="participated_projects")
+    
+    __table_args__ = (
+        Index("ix_project_participants_user_proj", "user_id", "project_id", unique=True),
+    )
 
 
 class Project(Base):
@@ -157,6 +178,9 @@ class Project(Base):
     )
     contributions: Mapped[List["Contribution"]] = relationship(
         "Contribution", back_populates="project", cascade="all, delete-orphan"
+    )
+    participants: Mapped[List["ProjectParticipant"]] = relationship(
+        "ProjectParticipant", back_populates="project", cascade="all, delete-orphan"
     )
     
     __table_args__ = (

@@ -45,7 +45,8 @@ def main():
         add_item_handler, view_project_items,
         view_basket, add_to_basket_action, clear_basket_action, basket_confirm_action,
         view_user_claims, claim_done_action, verify_claim_action, add_contrib_handler,
-        view_project_info, view_project_stats, view_project_share, edit_project_handler
+        view_project_info, view_project_stats, view_project_share, edit_project_handler,
+        view_delete_list, item_delete_action, view_project_settings
     )
     from telegram.ext import CallbackQueryHandler
     
@@ -56,6 +57,8 @@ def main():
     application.add_handler(CallbackQueryHandler(view_project_management, pattern="^proj_manage_"))
     application.add_handler(CallbackQueryHandler(view_add_category, pattern="^cat_add_"))
     application.add_handler(CallbackQueryHandler(handle_std_category, pattern="^cat_std_"))
+    application.add_handler(CallbackQueryHandler(view_delete_list, pattern="^item_del_list_"))
+    application.add_handler(CallbackQueryHandler(item_delete_action, pattern="^item_del_"))
     application.add_handler(CallbackQueryHandler(view_project_items, pattern="^proj_items_"))
     application.add_handler(CallbackQueryHandler(view_basket, pattern="^proj_basket_"))
     application.add_handler(CallbackQueryHandler(add_to_basket_action, pattern="^basket_add_"))
@@ -67,6 +70,8 @@ def main():
     application.add_handler(CallbackQueryHandler(view_project_info, pattern="^proj_info_"))
     application.add_handler(CallbackQueryHandler(view_project_stats, pattern="^proj_stats_"))
     application.add_handler(CallbackQueryHandler(view_project_share, pattern="^proj_share_"))
+    
+    application.add_handler(CallbackQueryHandler(view_project_settings, pattern="^proj_settings_"))
     
     # Generic callback to close messages
     async def close_callback(update, context):

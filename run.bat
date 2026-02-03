@@ -8,6 +8,15 @@ if not exist .env (
 )
 
 echo.
+echo Stopping any running Python processes...
+taskkill /F /IM python.exe >nul 2>&1
+if %ERRORLEVEL% equ 0 (
+    echo Previous Python processes stopped.
+) else (
+    echo No Python processes were running.
+)
+
+echo.
 echo Running bot with module context...
 python -m bot.main
 

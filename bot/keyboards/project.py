@@ -164,3 +164,21 @@ def get_claims_list_keyboard(project_id: int, claims: list) -> InlineKeyboardMar
     
     keyboard.append([InlineKeyboardButton("🔙 Назад до дашборду", callback_data=f"proj_view_{project_id}")])
     return InlineKeyboardMarkup(keyboard)
+
+
+def get_delete_list_keyboard(project_id: int, project_items: list) -> InlineKeyboardMarkup:
+    """
+    Keyboard for selecting items to delete.
+    """
+    keyboard = []
+    
+    # Group items by category for clearer display, but here we just list them
+    # For a better UX, similar to view_project_items loop would be better, 
+    # but let's stick to a simple list for deletion selection first or use the same structure
+    
+    for item in project_items:
+        keyboard.append([InlineKeyboardButton(f"🗑️ {item.name}", callback_data=f"item_del_{project_id}_{item.id}")])
+        
+    keyboard.append([InlineKeyboardButton("🔙 Назад до керування", callback_data=f"proj_manage_{project_id}")])
+    
+    return InlineKeyboardMarkup(keyboard)

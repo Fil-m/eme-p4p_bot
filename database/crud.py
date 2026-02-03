@@ -112,7 +112,7 @@ async def get_project_by_id(session: AsyncSession, project_id: int) -> Optional[
     result = await session.execute(
         select(Project)
         .options(
-            selectinload(Project.categories),
+            selectinload(Project.categories).selectinload(Category.items),
             selectinload(Project.creator)
         )
         .where(Project.id == project_id)
@@ -121,9 +121,14 @@ async def get_project_by_id(session: AsyncSession, project_id: int) -> Optional[
 
 
 async def get_project_by_invite_code(session: AsyncSession, invite_code: str) -> Optional[Project]:
-    """Get project by invite code."""
+    """Get project by invite code with relationships loaded."""
     result = await session.execute(
-        select(Project).where(Project.invite_code == invite_code)
+        select(Project)
+        .options(
+            selectinload(Project.categories).selectinload(Category.items),
+            selectinload(Project.creator)
+        )
+        .where(Project.invite_code == invite_code)
     )
     return result.scalar_one_or_none()
 
@@ -133,8 +138,28 @@ async def get_user_projects(
     user_id: int,
     status: Optional[ProjectStatus] = None
 ) -> List[Project]:
-    """Get all projects where user is creator or participant."""
-    query = select(Project).where(Project.creator_id == user_id)
+    """Get all projects where user is creator, explicit participant, or has active commitments."""
+    from .models import ProjectParticipant
+    
+    # Projects where user is creator
+    creator_query = select(Project.id.label("p_id")).where(Project.creator_id == user_id)
+    
+    # Projects where user is participant
+    participant_query = select(ProjectParticipant.project_id.label("p_id")).where(ProjectParticipant.user_id == user_id)
+    
+    # Projects where user has a claim
+    claim_query = select(Category.project_id.label("p_id")).join(Item).join(Claim).where(Claim.user_id == user_id)
+    
+    # Projects where user has a contribution
+    contrib_query = select(Contribution.project_id.label("p_id")).where(Contribution.user_id == user_id)
+    
+    from sqlalchemy import union
+    
+    # Combined IDs using UNION as a subquery
+    all_project_ids_subquery = union(creator_query, participant_query, claim_query, contrib_query).subquery()
+    
+    # Final query to get Project objects
+    query = select(Project).where(Project.id.in_(select(all_project_ids_subquery.c.p_id)))
     
     if status:
         query = query.where(Project.status == status)
@@ -143,6 +168,23 @@ async def get_user_projects(
     
     result = await session.execute(query)
     return list(result.scalars().all())
+
+
+async def add_project_participant(session: AsyncSession, project_id: int, user_id: int) -> None:
+    """Adds a user as a participant to a project if not already present."""
+    from .models import ProjectParticipant
+    
+    # Check if already participant
+    result = await session.execute(
+        select(ProjectParticipant).where(
+            ProjectParticipant.project_id == project_id,
+            ProjectParticipant.user_id == user_id
+        )
+    )
+    if not result.scalar_one_or_none():
+        participant = ProjectParticipant(project_id=project_id, user_id=user_id)
+        session.add(participant)
+        await session.flush()
 
 
 # ============================================================================
@@ -201,6 +243,16 @@ async def create_item(
     session.add(item)
     await session.flush()
     return item
+
+
+async def delete_item(session: AsyncSession, item_id: int) -> bool:
+    """Delete an item by ID."""
+    item = await get_item_by_id(session, item_id)
+    if item:
+        await session.delete(item)
+        await session.flush()
+        return True
+    return False
 
 
 async def get_item_by_id(session: AsyncSession, item_id: int) -> Optional[Item]:
@@ -451,9 +503,21 @@ async def get_project_financial_stats(
     )
     total_verified_purchases = claims_result.scalar() or 0
     
+    # Sum of pending purchases (PENDING + COMPLETED claims)
+    # Use Item.estimated_cost * Claim.quantity since claims don't have estimated_cost
+    pending_result = await session.execute(
+        select(func.sum(Item.estimated_cost * Claim.quantity))
+        .join(Category)
+        .join(Claim)
+        .where(Category.project_id == project_id)
+        .where(or_(Claim.status == ClaimStatus.PENDING, Claim.status == ClaimStatus.COMPLETED))
+    )
+    total_pending_purchases = pending_result.scalar() or 0
+    
     return {
         "total_contributions": float(total_contributions),
         "total_verified_purchases": float(total_verified_purchases),
+        "total_pending_purchases": float(total_pending_purchases),
         "total_budget": float(total_contributions)
     }
 
