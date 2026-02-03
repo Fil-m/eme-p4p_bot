@@ -454,6 +454,38 @@ async def get_project_financial_stats(
     return {
         "total_contributions": float(total_contributions),
         "total_verified_purchases": float(total_verified_purchases),
-        "total_budget": float(total_contributions) # Currently ignoring purchases in budget sum? 
-        # Typically budget = direct cash + value of items people bought?
+        "total_budget": float(total_contributions)
     }
+
+
+async def get_project_participants(session: AsyncSession, project_id: int) -> List[User]:
+    """Get all unique users participating in a project (creators, claimers, contributors)."""
+    # User IDs from project creator
+    p_result = await session.execute(select(Project.creator_id).where(Project.id == project_id))
+    creator_id = p_result.scalar()
+    
+    from .models import Claim, Item, Category
+    # User IDs from claims
+    c_result = await session.execute(
+        select(Claim.user_id).join(Item).join(Category).where(Category.project_id == project_id)
+    )
+    claim_user_ids = c_result.scalars().all()
+    
+    # User IDs from contributions
+    con_result = await session.execute(
+        select(Contribution.user_id).where(Contribution.project_id == project_id)
+    )
+    contrib_user_ids = con_result.scalars().all()
+    
+    all_user_ids = set([creator_id] + list(claim_user_ids) + list(contrib_user_ids))
+    
+    if None in all_user_ids:
+        all_user_ids.remove(None)
+        
+    if not all_user_ids:
+        return []
+        
+    u_result = await session.execute(
+        select(User).where(User.id.in_(list(all_user_ids)))
+    )
+    return list(u_result.scalars().all())

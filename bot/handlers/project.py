@@ -627,6 +627,210 @@ async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE
         
     await view_project_items(update, context, user=user, session=session, **kwargs)
 
+@db_session
+async def view_project_info(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows detailed project information and participants.
+    Callback data: proj_info_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import get_project_by_id, get_project_participants
+    project = await get_project_by_id(session, project_id)
+    participants = await get_project_participants(session, project_id)
+    
+    text = (
+        f"ℹ️ **Інформація про проект**\n\n"
+        f"📌 **{project.title}**\n"
+        f"📝 {project.description or 'Опис відсутній'}\n"
+        f"📅 Дата: {format_datetime(project.event_date)}\n"
+        f"👤 Організатор: {project.creator.first_name}\n\n"
+        f"👥 **Учасники ({len(participants)}):**\n"
+    )
+    
+    for p in participants:
+        status = "👑" if p.id == project.creator_id else "👤"
+        text += f"• {status} {p.first_name}\n"
+        
+    keyboard = [[InlineKeyboardButton("🔙 Назад", callback_data=f"proj_view_{project_id}")]]
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+@db_session
+async def view_project_stats(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows project statistics and balance sheet.
+    Callback data: proj_stats_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import get_project_financial_stats, get_project_contributions, get_project_claims
+    from database.models import ClaimStatus
+    from bot.utils.helpers import format_money
+    
+    stats = await get_project_financial_stats(session, project_id)
+    contributions = await get_project_contributions(session, project_id)
+    verified_claims = await get_project_claims(session, project_id, status=ClaimStatus.VERIFIED)
+    
+    text = (
+        f"📊 **Баланс проекту**\n\n"
+        f"💰 Зібрано: **{format_money(stats['total_contributions'])}**\n"
+        f"💸 Витрачено (підтв.): **{format_money(stats['total_verified_purchases'])}**\n"
+        f"🏦 Залишок: **{format_money(stats['total_contributions'] - stats['total_verified_purchases'])}**\n\n"
+        f"🧾 **Останні внески:**\n"
+    )
+    
+    if not contributions:
+        text += "_Фінансових внесків ще не було._\n"
+    else:
+        for c in contributions[:5]: # Top 5
+            text += f"• {c.user.first_name}: {format_money(float(c.amount))}\n"
+            
+    text += f"\n✅ **Підтверджені витрати/дичина:**\n"
+    if not verified_claims:
+        text += "_Жодна витрата ще не підтверджена._\n"
+    else:
+        for c in verified_claims[:5]:
+            text += f"• {c.item.name}: {format_money(float(c.actual_cost))} ({c.user.first_name})\n"
+            
+    keyboard = [
+        [InlineKeyboardButton("💵 Додати внесок", callback_data=f"contrib_add_{project_id}")],
+        [InlineKeyboardButton("🔙 Назад", callback_data=f"proj_view_{project_id}")]
+    ]
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+@db_session
+async def view_project_share(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows sharing details.
+    Callback data: proj_share_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    from database.crud import get_project_by_id
+    project = await get_project_by_id(session, project_id)
+    
+    bot_username = context.bot.username
+    invite_link = f"https://t.me/{bot_username}?start={project.invite_code}"
+    
+    text = (
+        f"📤 **Поділитись проектом**\n\n"
+        f"Відправ цей код або посилання друзям, щоб вони могли приєднатись:\n\n"
+        f"🔑 Код: `{project.invite_code}`\n\n"
+        f"🔗 Посилання:\n{invite_link}"
+    )
+    
+    keyboard = [[InlineKeyboardButton("🔙 Назад", callback_data=f"proj_view_{project_id}")]]
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+# States for Project Editing
+EDIT_TITLE, EDIT_DESC, EDIT_DATE = range(10, 13)
+
+@db_session
+async def start_edit_project(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """Starts the project editing wizard."""
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    context.user_data['edit_project_id'] = project_id
+    
+    await query.edit_message_text(
+        "✏️ **Редагування проекту**\n\nВведи нову назву проекту (або /skip, щоб залишити поточну):",
+        parse_mode="Markdown"
+    )
+    return EDIT_TITLE
+
+@db_session
+async def process_edit_title(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """Processes the new project title."""
+    text = update.message.text
+    if text != "/skip":
+        context.user_data['new_title'] = text
+        
+    await update.message.reply_text("Введи новий опис проекту (або /skip):")
+    return EDIT_DESC
+
+@db_session
+async def process_edit_desc(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """Processes the new project description."""
+    text = update.message.text
+    if text != "/skip":
+        context.user_data['new_desc'] = text
+        
+    await update.message.reply_text("Введи нову дату події у форматі `ДД.ММ.РРРР` (або /skip):", parse_mode="Markdown")
+    return EDIT_DATE
+
+@db_session
+async def process_edit_date(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """Processes the new project date and saves changes."""
+    text = update.message.text
+    project_id = context.user_data['edit_project_id']
+    
+    from database.crud import get_project_by_id
+    project = await get_project_by_id(session, project_id)
+    
+    if text != "/skip":
+        try:
+            from datetime import datetime
+            new_date = datetime.strptime(text, "%d.%m.%Y")
+            project.event_date = new_date
+        except ValueError:
+            await update.message.reply_text("❌ Некоректний формат дати. Спробуй ще раз (`ДД.ММ.РРРР`) або /skip:")
+            return EDIT_DATE
+            
+    if 'new_title' in context.user_data:
+        project.title = context.user_data['new_title']
+    if 'new_desc' in context.user_data:
+        project.description = context.user_data['new_desc']
+        
+    await session.flush()
+    
+    # Cleanup
+    context.user_data.pop('new_title', None)
+    context.user_data.pop('new_desc', None)
+    context.user_data.pop('edit_project_id', None)
+    
+    await update.message.reply_text("✅ Зміни збережено! Повертаюсь до дашборду...")
+    
+    # We can't easily trigger the dashboard callback here, so we just end
+    return ConversationHandler.END
+
+edit_project_handler = ConversationHandler(
+    entry_points=[CallbackQueryHandler(start_edit_project, pattern="^proj_edit_")],
+    states={
+        EDIT_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, process_edit_title)],
+        EDIT_DESC: [MessageHandler(filters.TEXT & ~filters.COMMAND, process_edit_desc)],
+        EDIT_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, process_edit_date)],
+    },
+    fallbacks=[CommandHandler("cancel", lambda u, c: ConversationHandler.END)],
+    per_chat=True,
+    per_user=True,
+    name="edit_project"
+)
+
 # States for Contribution
 CONTRIB_AMOUNT = 8
 
@@ -676,7 +880,7 @@ async def process_contrib_amount(update: Update, context: ContextTypes.DEFAULT_T
 from telegram.ext import ConversationHandler, MessageHandler, filters
 
 add_contrib_handler = ConversationHandler(
-    entry_points=[CallbackQueryHandler(start_add_contribution, pattern="^proj_stats_")],
+    entry_points=[CallbackQueryHandler(start_add_contribution, pattern="^contrib_add_")],
     states={
         CONTRIB_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, process_contrib_amount)],
     },

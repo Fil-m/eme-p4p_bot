@@ -41,12 +41,14 @@ def main():
     # Callback handlers
     from bot.handlers.project import (
         view_basket, add_to_basket_action, clear_basket_action, basket_confirm_action,
-        view_user_claims, claim_done_action, verify_claim_action, add_contrib_handler
+        view_user_claims, claim_done_action, verify_claim_action, add_contrib_handler,
+        view_project_info, view_project_stats, view_project_share, edit_project_handler
     )
     from telegram.ext import CallbackQueryHandler
     
     application.add_handler(add_item_handler)
     application.add_handler(add_contrib_handler)
+    application.add_handler(edit_project_handler)
     application.add_handler(CallbackQueryHandler(view_project_dashboard, pattern="^proj_view_"))
     application.add_handler(CallbackQueryHandler(view_project_management, pattern="^proj_manage_"))
     application.add_handler(CallbackQueryHandler(view_add_category, pattern="^cat_add_"))
@@ -59,6 +61,9 @@ def main():
     application.add_handler(CallbackQueryHandler(view_user_claims, pattern="^proj_claims_"))
     application.add_handler(CallbackQueryHandler(claim_done_action, pattern="^claim_done_"))
     application.add_handler(CallbackQueryHandler(verify_claim_action, pattern="^claim_verify_"))
+    application.add_handler(CallbackQueryHandler(view_project_info, pattern="^proj_info_"))
+    application.add_handler(CallbackQueryHandler(view_project_stats, pattern="^proj_stats_"))
+    application.add_handler(CallbackQueryHandler(view_project_share, pattern="^proj_share_"))
     
     # Generic callback to close messages
     async def close_callback(update, context):
