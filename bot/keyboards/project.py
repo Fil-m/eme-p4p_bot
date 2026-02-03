@@ -145,3 +145,22 @@ def get_basket_keyboard(project_id: int, basket_items: list) -> InlineKeyboardMa
     
     keyboard.append([InlineKeyboardButton("🔙 Назад до дашборду", callback_data=f"proj_view_{project_id}")])
     return InlineKeyboardMarkup(keyboard)
+
+def get_claims_list_keyboard(project_id: int, claims: list) -> InlineKeyboardMarkup:
+    """
+    Keyboard for managing the user's own claims.
+    """
+    keyboard = []
+    
+    for claim in claims:
+        # Use simple string checks for draft/mock behavior if enums are acting up, 
+        # but here we use claim.status.value assuming it's PENDING or COMPLETED
+        status_icon = "⚪" if claim.status.value == "pending" else "✅"
+        
+        if claim.status.value == "pending":
+            keyboard.append([InlineKeyboardButton(f"✅ Виконати: {claim.item.name}", callback_data=f"claim_done_{project_id}_{claim.id}")])
+        else:
+            keyboard.append([InlineKeyboardButton(f"ℹ️ {claim.item.name} (Готово)", callback_data=f"claim_info_{project_id}_{claim.id}")])
+    
+    keyboard.append([InlineKeyboardButton("🔙 Назад до дашборду", callback_data=f"proj_view_{project_id}")])
+    return InlineKeyboardMarkup(keyboard)

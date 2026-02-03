@@ -156,11 +156,22 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
 
     from bot.utils.helpers import escape_markdown
     
-    # Check if user is creator (or has organizer role - to be implemented)
-    is_creator = project.creator_id == user.id
+    from database.crud import get_project_financial_stats, get_project_claims, get_user_basket
+    from database.models import ClaimStatus
     
-    # Get basket count (to be implemented)
-    basket_count = 0 
+    stats = await get_project_financial_stats(session, project_id)
+    basket_items = await get_user_basket(session, user.id)
+    basket_count = len(basket_items)
+    
+    is_creator = project.creator_id == user.id
+    total_items_count = sum(len(c.items) for c in project.categories)
+    verified_claims = await get_project_claims(session, project_id, status=ClaimStatus.VERIFIED)
+    
+    progress = 0
+    if total_items_count > 0:
+        progress = int((len(verified_claims) / total_items_count) * 100)
+    
+    from bot.utils.helpers import format_money, escape_markdown
     
     text = (
         f"🎉 **{escape_markdown(project.title)}**\n"
@@ -169,13 +180,14 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
         f"🔑 Код: `{project.invite_code}`\n\n"
         f"━━━━━━━━━━━━━━━━━\n"
         f"📊 **ПРОГРЕС**\n"
-        f"Виконано: 0%\n"
-        f"Зібрано: 0 грн\n"
+        f"Завдань: {progress}%\n"
+        f"Зібрано: {format_money(stats['total_contributions'])}\n"
+        f"Витрачено (підтв.): {format_money(stats['total_verified_purchases'])}\n"
         f"━━━━━━━━━━━━━━━━━\n"
     )
     
-    # Add dummy category summary for now
-    text += "📦 Жодних елементів ще не додано."
+    if total_items_count == 0:
+        text += "📦 Жодних елементів ще не додано."
     
     await query.edit_message_text(
         text,
@@ -282,9 +294,10 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
     
     project_id = int(query.data.split("_")[-1])
     
-    from database.crud import get_project_by_id, get_category_items, get_user_basket
+    from database.crud import get_project_by_id, get_category_items, get_user_basket, get_item_claims
     from bot.utils.helpers import format_quantity, format_money
     from bot.keyboards.project import get_project_dashboard_keyboard
+    from database.models import ClaimStatus
     
     project = await get_project_by_id(session, project_id)
     
@@ -303,7 +316,7 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
         )
         return
 
-    text = f"📦 **Предмети проекту: {project.title}**\n\n_Натисни на предмет, щоб додати його у свій кошик._\n\n"
+    text = f"📦 **Предмети проекту: {project.title}**\n\n_Натисни на предмет, щоб взяти його або підтвердити виконання іншим._\n\n"
     keyboard = []
     
     for category in project.categories:
@@ -314,13 +327,30 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
             text += "  _Поки що порожньо_\n"
         else:
             for item in items:
+                # Check claims for this item
+                claims = await get_item_claims(session, item.id)
+                
                 status_icon = "⚪"
+                is_claimable = True
+                
                 if item.id in basket_item_ids:
-                    status_icon = "🛒" # In basket
-                elif item.status == "claimed":
-                    status_icon = "⏳"
-                elif item.status == "completed":
-                    status_icon = "✅"
+                    status_icon = "🛒"
+                elif not claims:
+                    status_icon = "⚪"
+                else:
+                    # Determine status based on claims
+                    any_unverified = any(c.status == ClaimStatus.COMPLETED for c in claims)
+                    all_verified = all(c.status == ClaimStatus.VERIFIED for c in claims)
+                    
+                    if all_verified:
+                        status_icon = "✅"
+                        is_claimable = False
+                    elif any_unverified:
+                        status_icon = "⚖️" # Needs verification
+                        is_claimable = False
+                    else:
+                        status_icon = "⏳" # Claimed but not done
+                        is_claimable = False
                 
                 qty_str = format_quantity(item.quantity_total, item.quantity_unit) if item.quantity_total > 0 else ""
                 
@@ -329,7 +359,20 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
                 if qty_str:
                     item_label += f" ({qty_str})"
                 
-                keyboard.append([InlineKeyboardButton(item_label, callback_data=f"basket_add_{project_id}_{item.id}")])
+                if is_claimable:
+                    keyboard.append([InlineKeyboardButton(item_label, callback_data=f"basket_add_{project_id}_{item.id}")])
+                elif status_icon == "⚖️":
+                    # Show verify button if there are completed but unverified claims
+                    # For MVP, finding the first completed claim to verify
+                    comp_claim = next(c for c in claims if c.status == ClaimStatus.COMPLETED)
+                    # Don't show verify button to the owner of the claim
+                    if comp_claim.user_id != user.id:
+                        verify_text = f"✅ Підтвердити: {item.name} ({comp_claim.user.first_name})"
+                        keyboard.append([InlineKeyboardButton(verify_text, callback_data=f"claim_verify_{project_id}_{comp_claim.id}")])
+                    else:
+                        keyboard.append([InlineKeyboardButton(f"⏳ {item.name} (Чекає свідків)", callback_data="none")])
+                else:
+                    keyboard.append([InlineKeyboardButton(item_label, callback_data="none")])
                 
         text += "\n"
 
@@ -471,8 +514,177 @@ async def basket_confirm_action(update: Update, context: ContextTypes.DEFAULT_TY
         reply_markup=get_project_dashboard_keyboard(project_id, is_creator=False) # Roles logic to be added
     )
 
-# State for Item Addition
-CAT_SELECT, ITEM_NAME, ITEM_DETAILS, VERIFY_SELECT = range(3, 7)
+@db_session
+async def view_user_claims(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows all claims the user has for a project.
+    Callback data: proj_claims_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import get_user_claims
+    from bot.keyboards.project import get_claims_list_keyboard
+    from bot.utils.helpers import format_quantity
+    
+    claims = await get_user_claims(session, user.id, project_id=project_id)
+    
+    if not claims:
+        await query.edit_message_text(
+            "📋 **Твої внески**\n\nТи ще не взяв на себе жодного завдання у цьому проекті.",
+            parse_mode="Markdown",
+            reply_markup=get_claims_list_keyboard(project_id, [])
+        )
+        return
+
+    text = "📋 **Твої внески у проект:**\n\n"
+    for claim in claims:
+        status_icon = "⚪" if claim.status.value == "pending" else "✅"
+        qty_str = format_quantity(claim.quantity, claim.item.quantity_unit)
+        text += f"{status_icon} **{claim.item.name}** ({qty_str})\n"
+        if claim.status.value == "pending":
+            text += "   _Статус: Очікує виконання_\n"
+        else:
+            text += f"   _Статус: Виконано {claim.completed_at.strftime('%d.%m %H:%M') if claim.completed_at else ''}_\n"
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=get_claims_list_keyboard(project_id, claims)
+    )
+
+@db_session
+async def claim_done_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Marks a claim as completed.
+    Callback data: claim_done_{project_id}_{claim_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    parts = query.data.split("_")
+    project_id = int(parts[2])
+    claim_id = int(parts[3])
+    
+    from database.crud import update_claim_status, get_claim_by_id
+    from database.models import ClaimStatus, ItemStatus
+    
+    claim = await update_claim_status(session, claim_id, ClaimStatus.COMPLETED)
+    if claim:
+        # If verification type is SELF, we can verify immediately
+        if claim.item.verification_type == "verify_self":
+            await update_claim_status(session, claim_id, ClaimStatus.VERIFIED)
+            await query.answer("✅ Завдання виконано та підтверджено!", show_alert=True)
+        else:
+            await query.answer("✅ Завдання відмічено як виконане! Тепер потрібне підтвердження свідків.", show_alert=True)
+    
+    await view_user_claims(update, context, user=user, session=session, **kwargs)
+
+@db_session
+async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Adds a witness confirmation to a claim.
+    Callback data: claim_verify_{project_id}_{claim_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    parts = query.data.split("_")
+    project_id = int(parts[2])
+    claim_id = int(parts[3])
+    
+    from database.crud import get_claim_by_id, add_verification_confirmation, update_claim_status
+    from database.models import ClaimStatus
+    
+    claim = await get_claim_by_id(session, claim_id)
+    if not claim or claim.user_id == user.id:
+        await query.answer("❌ Ти не можеш підтверджувати власні завдання!", show_alert=True)
+        return
+        
+    if claim.status == ClaimStatus.VERIFIED:
+        await query.answer("✅ Це завдання вже підтверджено", show_alert=True)
+        return
+
+    # Add verification record
+    try:
+        await add_verification_confirmation(session, claim_id, user.id)
+    except Exception: # Likely already confirmed
+        await query.answer("⚠️ Ти вже підтвердив це завдання", show_alert=True)
+        return
+        
+    # Re-fetch with confirmations
+    claim = await get_claim_by_id(session, claim_id)
+    
+    # Check if we have enough witnesses (MVP: 1 witness for others)
+    # TODO: Use item.verification_required_count
+    if len(claim.verification_confirmations) >= 1:
+        await update_claim_status(session, claim_id, ClaimStatus.VERIFIED)
+        await query.answer("✅ Завдання тепер офіційно підтверджено!", show_alert=True)
+    else:
+        await query.answer("✅ Твій голос враховано! Потрібно більше свідків.", show_alert=True)
+        
+    await view_project_items(update, context, user=user, session=session, **kwargs)
+
+# States for Contribution
+CONTRIB_AMOUNT = 8
+
+@db_session
+async def start_add_contribution(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """
+    Starts the financial contribution wizard.
+    Callback data: proj_stats_{project_id} (Reusing stats button for now as 'Contributions' view)
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    context.user_data['active_project_id'] = project_id
+    
+    await query.edit_message_text(
+        "💰 **Додати фінансовий внесок**\n\nВведи суму грошей, яку ти хочеш передати в загальний бюджет проекту:",
+        parse_mode="Markdown"
+    )
+    return CONTRIB_AMOUNT
+
+@db_session
+async def process_contrib_amount(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """Processes the contribution amount."""
+    try:
+        amount = float(update.message.text)
+        if amount <= 0: raise ValueError
+    except ValueError:
+        await update.message.reply_text("❌ Будь ласка, введи коректну суму (число більше 0).")
+        return CONTRIB_AMOUNT
+        
+    project_id = context.user_data['active_project_id']
+    user = kwargs.get('user')
+    
+    from database.crud import create_contribution
+    await create_contribution(session, project_id, user.id, amount, "Прямий внесок")
+    
+    await update.message.reply_text(
+        f"✅ Твій внесок **{amount} грн** успішно додано! Дякуємо! 🙏",
+        parse_mode="Markdown"
+    )
+    
+    # Show dashboard again (we need to trigger it manually or send new)
+    # For now, just end the conversation
+    return ConversationHandler.END
+
+from telegram.ext import ConversationHandler, MessageHandler, filters
+
+add_contrib_handler = ConversationHandler(
+    entry_points=[CallbackQueryHandler(start_add_contribution, pattern="^proj_stats_")],
+    states={
+        CONTRIB_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, process_contrib_amount)],
+    },
+    fallbacks=[CommandHandler("cancel", lambda u, c: ConversationHandler.END)],
+    per_chat=True,
+    per_user=True,
+    name="add_contribution"
+)
 
 @db_session
 async def start_add_item(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):

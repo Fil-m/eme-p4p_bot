@@ -297,6 +297,7 @@ async def get_item_claims(session: AsyncSession, item_id: int) -> List[Claim]:
     """Get all claims for an item."""
     result = await session.execute(
         select(Claim)
+        .options(selectinload(Claim.user))
         .where(Claim.item_id == item_id)
         .where(Claim.status != ClaimStatus.CANCELLED)
         .order_by(Claim.created_at)
@@ -304,21 +305,155 @@ async def get_item_claims(session: AsyncSession, item_id: int) -> List[Claim]:
     return list(result.scalars().all())
 
 
+async def get_claim_by_id(session: AsyncSession, claim_id: int) -> Optional[Claim]:
+    """Get claim by ID with relationships."""
+    result = await session.execute(
+        select(Claim)
+        .options(
+            selectinload(Claim.item),
+            selectinload(Claim.user),
+            selectinload(Claim.verification_confirmations)
+        )
+        .where(Claim.id == claim_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def update_claim_status(
+    session: AsyncSession, 
+    claim_id: int, 
+    status: ClaimStatus
+) -> Optional[Claim]:
+    """Update status of a claim."""
+    claim = await get_claim_by_id(session, claim_id)
+    if not claim:
+        return None
+        
+    claim.status = status
+    if status == ClaimStatus.COMPLETED:
+        claim.completed_at = datetime.utcnow()
+    elif status == ClaimStatus.CANCELLED:
+        claim.cancelled_at = datetime.utcnow()
+        
+    await session.flush()
+    return claim
+
+
+async def add_verification_confirmation(
+    session: AsyncSession,
+    claim_id: int,
+    witness_id: int,
+    note: Optional[str] = None
+) -> VerificationConfirmation:
+    """Add a witness confirmation to a claim."""
+    conf = VerificationConfirmation(
+        claim_id=claim_id,
+        witness_id=witness_id,
+        note=note
+    )
+    session.add(conf)
+    await session.flush()
+    return conf
+
+
 async def get_user_claims(
     session: AsyncSession,
     user_id: int,
+    project_id: Optional[int] = None,
     status: Optional[ClaimStatus] = None
 ) -> List[Claim]:
-    """Get all claims by a user."""
-    query = select(Claim).where(Claim.user_id == user_id)
+    """Get all claims by a user, optionally filtered by project and status."""
+    query = select(Claim).join(Item).join(Category).where(Claim.user_id == user_id)
     
+    if project_id:
+        query = query.where(Category.project_id == project_id)
+        
     if status:
         query = query.where(Claim.status == status)
     
-    query = query.order_by(Claim.created_at.desc())
+    query = query.options(selectinload(Claim.item)).order_by(Claim.created_at.desc())
     
     result = await session.execute(query)
     return list(result.scalars().all())
 
 
-# This is a starting point - more CRUD operations will be added as needed
+async def get_project_claims(
+    session: AsyncSession,
+    project_id: int,
+    status: Optional[ClaimStatus] = None
+) -> List[Claim]:
+    """Get all claims for a project."""
+    query = select(Claim).join(Item).join(Category).where(Category.project_id == project_id)
+    
+    if status:
+        query = query.where(Claim.status == status)
+        
+    query = query.options(
+        selectinload(Claim.item),
+        selectinload(Claim.user)
+    ).order_by(Claim.created_at.desc())
+    
+    result = await session.execute(query)
+    return list(result.scalars().all())
+
+
+async def create_contribution(
+    session: AsyncSession,
+    project_id: int,
+    user_id: int,
+    amount: float,
+    note: Optional[str] = None
+) -> Contribution:
+    """Create a new financial contribution."""
+    contribution = Contribution(
+        project_id=project_id,
+        user_id=user_id,
+        amount=amount,
+        note=note
+    )
+    session.add(contribution)
+    await session.flush()
+    return contribution
+
+
+async def get_project_contributions(
+    session: AsyncSession,
+    project_id: int
+) -> List[Contribution]:
+    """Get all financial contributions for a project."""
+    result = await session.execute(
+        select(Contribution)
+        .options(selectinload(Contribution.user))
+        .where(Contribution.project_id == project_id)
+        .order_by(Contribution.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
+async def get_project_financial_stats(
+    session: AsyncSession,
+    project_id: int
+) -> dict:
+    """Calculate financial statistics for a project."""
+    # Sum of direct contributions
+    contrib_result = await session.execute(
+        select(func.sum(Contribution.amount)).where(Contribution.project_id == project_id)
+    )
+    total_contributions = contrib_result.scalar() or 0
+    
+    # Sum of verified from claims (purchases)
+    # We join with Item to filter by project
+    claims_result = await session.execute(
+        select(func.sum(Claim.actual_cost))
+        .join(Item).join(Category)
+        .where(Category.project_id == project_id)
+        .where(Claim.status == ClaimStatus.VERIFIED)
+    )
+    total_verified_purchases = claims_result.scalar() or 0
+    
+    return {
+        "total_contributions": float(total_contributions),
+        "total_verified_purchases": float(total_verified_purchases),
+        "total_budget": float(total_contributions) # Currently ignoring purchases in budget sum? 
+        # Typically budget = direct cash + value of items people bought?
+    }
