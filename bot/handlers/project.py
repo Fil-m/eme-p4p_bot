@@ -15,7 +15,14 @@ from database.crud import create_project
 logger = logging.getLogger(__name__)
 
 # Conversation states
+# Project Creation
 TITLE, DESCRIPTION, DATE = range(3)
+# Item Addition
+CAT_SELECT, ITEM_NAME, ITEM_DETAILS, VERIFY_SELECT = range(3, 7)
+# Financial Contribution
+CONTRIB_AMOUNT = 8
+# Project Editing
+EDIT_TITLE, EDIT_DESC, EDIT_DATE = range(10, 13)
 
 @db_session
 async def start_new_project(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, **kwargs):
@@ -746,7 +753,6 @@ async def view_project_share(update: Update, context: ContextTypes.DEFAULT_TYPE,
     )
 
 # States for Project Editing
-EDIT_TITLE, EDIT_DESC, EDIT_DATE = range(10, 13)
 
 @db_session
 async def start_edit_project(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
@@ -832,7 +838,6 @@ edit_project_handler = ConversationHandler(
 )
 
 # States for Contribution
-CONTRIB_AMOUNT = 8
 
 @db_session
 async def start_add_contribution(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
@@ -998,6 +1003,14 @@ async def handle_item_verification(update: Update, context: ContextTypes.DEFAULT
     )
     
     context.user_data.clear()
+    return ConversationHandler.END
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Cancels and ends the conversation."""
+    await update.message.reply_text(
+        "❌ Дія скасована.",
+        reply_markup=ReplyKeyboardRemove()
+    )
     return ConversationHandler.END
 
 # Define the ConversationHandler

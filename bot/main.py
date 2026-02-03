@@ -40,6 +40,9 @@ def main():
 
     # Callback handlers
     from bot.handlers.project import (
+        view_project_dashboard, view_project_management, 
+        view_add_category, handle_std_category, 
+        add_item_handler, view_project_items,
         view_basket, add_to_basket_action, clear_basket_action, basket_confirm_action,
         view_user_claims, claim_done_action, verify_claim_action, add_contrib_handler,
         view_project_info, view_project_stats, view_project_share, edit_project_handler
