@@ -282,7 +282,7 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
     
     project_id = int(query.data.split("_")[-1])
     
-    from database.crud import get_project_by_id, get_category_items
+    from database.crud import get_project_by_id, get_category_items, get_user_basket
     from bot.utils.helpers import format_quantity, format_money
     from bot.keyboards.project import get_project_dashboard_keyboard
     
@@ -292,6 +292,10 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await query.edit_message_text("❌ Проект не знайдено.")
         return
 
+    # Load current basket to show indicators
+    basket_items = await get_user_basket(session, user.id)
+    basket_item_ids = {bi.item_id for bi in basket_items}
+
     if not project.categories:
         await query.edit_message_text(
             "📦 **Предмети проекту**\n\nУ цьому проекті ще немає жодного предмету чи завдання.",
@@ -299,7 +303,8 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
         )
         return
 
-    text = f"📦 **Предмети проекту: {project.title}**\n\n"
+    text = f"📦 **Предмети проекту: {project.title}**\n\n_Натисни на предмет, щоб додати його у свій кошик._\n\n"
+    keyboard = []
     
     for category in project.categories:
         items = await get_category_items(session, category.id)
@@ -310,31 +315,160 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
         else:
             for item in items:
                 status_icon = "⚪"
-                if item.status == "claimed":
+                if item.id in basket_item_ids:
+                    status_icon = "🛒" # In basket
+                elif item.status == "claimed":
                     status_icon = "⏳"
                 elif item.status == "completed":
                     status_icon = "✅"
                 
                 qty_str = format_quantity(item.quantity_total, item.quantity_unit) if item.quantity_total > 0 else ""
-                cost_str = f" (~{format_money(item.estimated_cost)})" if item.estimated_cost > 0 else ""
                 
-                text += f"  {status_icon} {item.name}"
-                if qty_str or cost_str:
-                    text += f" — {qty_str}{cost_str}"
-                text += "\n"
+                # Each item becomes a row in keyboard
+                item_label = f"{status_icon} {item.name}"
+                if qty_str:
+                    item_label += f" ({qty_str})"
+                
+                keyboard.append([InlineKeyboardButton(item_label, callback_data=f"basket_add_{project_id}_{item.id}")])
+                
         text += "\n"
 
     # Navigation buttons
-    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    keyboard = [
-        [InlineKeyboardButton("➕ Додати предмет", callback_data=f"item_add_{project_id}")],
-        [InlineKeyboardButton("🔙 Назад до дашборду", callback_data=f"proj_view_{project_id}")]
-    ]
+    keyboard.append([InlineKeyboardButton("➕ Додати свій предмет", callback_data=f"item_add_{project_id}")])
+    keyboard.append([InlineKeyboardButton("🛒 Перейти до кошика", callback_data=f"proj_basket_{project_id}")])
+    keyboard.append([InlineKeyboardButton("🔙 Назад", callback_data=f"proj_view_{project_id}")])
     
     await query.edit_message_text(
         text,
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+@db_session
+async def view_basket(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows items in the user's basket for a project.
+    Callback data: proj_basket_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import get_user_basket
+    from bot.keyboards.project import get_basket_keyboard
+    from bot.utils.helpers import format_quantity, format_money
+    
+    basket_items = await get_user_basket(session, user.id)
+    # Filter for current project if needed (currently global basket, needs schema check)
+    # Project ID is in project_id
+    
+    if not basket_items:
+        await query.edit_message_text(
+            "🛒 **Твій кошик порожній**\n\nОбери предмети у списку проекту, щоб додати їх сюди.",
+            parse_mode="Markdown",
+            reply_markup=get_basket_keyboard(project_id, [])
+        )
+        return
+
+    text = "🛒 **Твій кошик:**\n\n"
+    total_cost = 0
+    for bi in basket_items:
+        cost = float(bi.estimated_cost)
+        total_cost += cost
+        qty_str = format_quantity(bi.quantity, bi.item.quantity_unit)
+        text += f"• **{bi.item.name}** ({qty_str}) — {format_money(cost)}\n"
+    
+    text += f"\n💰 Разом: **{format_money(total_cost)}**"
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=get_basket_keyboard(project_id, basket_items)
+    )
+
+@db_session
+async def add_to_basket_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Adds a specific item to basket.
+    Callback data: basket_add_{project_id}_{item_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    parts = query.data.split("_")
+    project_id = int(parts[2])
+    item_id = int(parts[3])
+    
+    from database.crud import add_to_basket, get_item_by_id
+    from database.models import ClaimType
+    
+    item = await get_item_by_id(session, item_id)
+    if not item:
+        await query.answer("❌ Предмет не знайдено", show_alert=True)
+        return
+        
+    # Default to buying the full quantity for now
+    await add_to_basket(
+        session,
+        user_id=user.id,
+        item_id=item_id,
+        quantity=item.quantity_total,
+        claim_type=ClaimType.WILL_BUY,
+        estimated_cost=item.estimated_cost
+    )
+    
+    await query.answer("✅ Додано в кошик!", show_alert=True)
+    # Refresh items view
+    await view_project_items(update, context, user=user, session=session, **kwargs)
+
+@db_session
+async def clear_basket_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Clears the user's basket.
+    Callback data: basket_clear_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import clear_user_basket
+    await clear_user_basket(session, user.id)
+    
+    await query.answer("🧹 Кошик очищено", show_alert=True)
+    await view_basket(update, context, user=user, session=session, **kwargs)
+@db_session
+async def basket_confirm_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Confirms all items in the basket and creates claims.
+    Callback data: basket_confirm_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import get_user_basket, create_claim_from_basket_item, clear_user_basket
+    from bot.keyboards.project import get_project_dashboard_keyboard
+    
+    basket_items = await get_user_basket(session, user.id)
+    if not basket_items:
+        await query.answer("❌ Твій кошик порожній", show_alert=True)
+        return
+        
+    # Convert each basket item to a claim
+    for bi in basket_items:
+        await create_claim_from_basket_item(session, bi)
+        
+    # Clear the basket
+    await clear_user_basket(session, user.id)
+    
+    await query.edit_message_text(
+        "🎉 **Вітаємо!**\n\nТвій внесок підтверджено. Ти взяв на себе зобов'язання виконати ці пункти.\n"
+        "Тепер ти можеш побачити їх у розділі 'Мої внески'.",
+        parse_mode="Markdown",
+        reply_markup=get_project_dashboard_keyboard(project_id, is_creator=False) # Roles logic to be added
     )
 
 # State for Item Addition

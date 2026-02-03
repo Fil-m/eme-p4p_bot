@@ -123,3 +123,25 @@ def get_verification_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("⭐ Тільки організатор", callback_data="verify_organizer")]
     ]
     return InlineKeyboardMarkup(keyboard)
+def get_item_selection_keyboard(project_id: int, item_id: int) -> InlineKeyboardMarkup:
+    """
+    Keyboard for a single item view to add it to basket.
+    """
+    keyboard = [
+        [InlineKeyboardButton("🛒 Додати в кошик", callback_data=f"basket_add_{project_id}_{item_id}")],
+        [InlineKeyboardButton("🔙 Назад до списку", callback_data=f"proj_items_{project_id}")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_basket_keyboard(project_id: int, basket_items: list) -> InlineKeyboardMarkup:
+    """
+    Keyboard for the user's basket.
+    """
+    keyboard = []
+    
+    if basket_items:
+        keyboard.append([InlineKeyboardButton("✅ Підтвердити все", callback_data=f"basket_confirm_{project_id}")])
+        keyboard.append([InlineKeyboardButton("🗑️ Очистити кошик", callback_data=f"basket_clear_{project_id}")])
+    
+    keyboard.append([InlineKeyboardButton("🔙 Назад до дашборду", callback_data=f"proj_view_{project_id}")])
+    return InlineKeyboardMarkup(keyboard)
