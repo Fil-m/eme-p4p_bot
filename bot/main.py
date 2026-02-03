@@ -46,13 +46,19 @@ def main():
         view_basket, add_to_basket_action, clear_basket_action, basket_confirm_action,
         view_user_claims, claim_done_action, verify_claim_action, add_contrib_handler,
         view_project_info, view_project_stats, view_project_share, edit_project_handler,
-        view_delete_list, item_delete_action, view_project_settings
+        view_delete_list, item_delete_action, view_project_settings,
+        add_category_handler, discover_projects_list, join_project_action
     )
     from telegram.ext import CallbackQueryHandler
     
+    application.add_handler(CommandHandler("explore", discover_projects_list))
+    
+    application.add_handler(add_category_handler)
     application.add_handler(add_item_handler)
     application.add_handler(add_contrib_handler)
     application.add_handler(edit_project_handler)
+    application.add_handler(CallbackQueryHandler(discover_projects_list, pattern="^proj_discover$"))
+    application.add_handler(CallbackQueryHandler(join_project_action, pattern="^proj_join_"))
     application.add_handler(CallbackQueryHandler(view_project_dashboard, pattern="^proj_view_"))
     application.add_handler(CallbackQueryHandler(view_project_management, pattern="^proj_manage_"))
     application.add_handler(CallbackQueryHandler(view_add_category, pattern="^cat_add_"))

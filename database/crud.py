@@ -139,27 +139,20 @@ async def get_user_projects(
     status: Optional[ProjectStatus] = None
 ) -> List[Project]:
     """Get all projects where user is creator, explicit participant, or has active commitments."""
-    from .models import ProjectParticipant
+    from .models import ProjectParticipant, Claim, Category, Item, Contribution
     
-    # Projects where user is creator
-    creator_query = select(Project.id.label("p_id")).where(Project.creator_id == user_id)
+    # Use a simpler approach with EXISTS or multiple queries combined
+    # Here we'll use 4 separate selects for clarity and union them
+    q1 = select(Project.id).where(Project.creator_id == user_id)
+    q2 = select(ProjectParticipant.project_id).where(ProjectParticipant.user_id == user_id)
+    q3 = select(Category.project_id).join(Item).join(Claim).where(Claim.user_id == user_id)
+    q4 = select(Contribution.project_id).where(Contribution.user_id == user_id)
     
-    # Projects where user is participant
-    participant_query = select(ProjectParticipant.project_id.label("p_id")).where(ProjectParticipant.user_id == user_id)
-    
-    # Projects where user has a claim
-    claim_query = select(Category.project_id.label("p_id")).join(Item).join(Claim).where(Claim.user_id == user_id)
-    
-    # Projects where user has a contribution
-    contrib_query = select(Contribution.project_id.label("p_id")).where(Contribution.user_id == user_id)
-    
-    from sqlalchemy import union
-    
-    # Combined IDs using UNION as a subquery
-    all_project_ids_subquery = union(creator_query, participant_query, claim_query, contrib_query).subquery()
+    # Combine project IDs
+    combined_ids_query = q1.union(q2, q3, q4)
     
     # Final query to get Project objects
-    query = select(Project).where(Project.id.in_(select(all_project_ids_subquery.c.p_id)))
+    query = select(Project).where(Project.id.in_(combined_ids_query))
     
     if status:
         query = query.where(Project.status == status)
@@ -168,6 +161,44 @@ async def get_user_projects(
     
     result = await session.execute(query)
     return list(result.scalars().all())
+
+
+async def get_all_projects(
+    session: AsyncSession,
+    status: Optional[ProjectStatus] = None
+) -> List[Project]:
+    """Get all projects in the database, optionally filtered by status."""
+    query = select(Project)
+    
+    if status:
+        query = query.where(Project.status == status)
+    
+    query = query.order_by(Project.created_at.desc())
+    
+    result = await session.execute(query)
+    return list(result.scalars().all())
+
+
+async def is_user_participant(session: AsyncSession, project_id: int, user_id: int) -> bool:
+    """Check if a user is a creator or an explicit participant of a project."""
+    from .models import ProjectParticipant
+    
+    # Check creator first (fast)
+    project = await session.get(Project, project_id)
+    if not project:
+        return False
+        
+    if project.creator_id == user_id:
+        return True
+    
+    # Check explicit participants
+    result = await session.execute(
+        select(ProjectParticipant).where(
+            ProjectParticipant.project_id == project_id,
+            ProjectParticipant.user_id == user_id
+        )
+    )
+    return result.scalar_one_or_none() is not None
 
 
 async def add_project_participant(session: AsyncSession, project_id: int, user_id: int) -> None:

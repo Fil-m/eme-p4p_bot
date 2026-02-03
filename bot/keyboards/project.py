@@ -5,7 +5,7 @@ Inline keyboards for project management.
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from database.models import Project
 
-def get_projects_list_keyboard(projects: list[Project]) -> InlineKeyboardMarkup:
+def get_projects_list_keyboard(projects: list[Project], show_explore: bool = True) -> InlineKeyboardMarkup:
     """
     Creates a keyboard with a list of projects.
     """
@@ -16,12 +16,24 @@ def get_projects_list_keyboard(projects: list[Project]) -> InlineKeyboardMarkup:
     # Add a button to create a new project
     buttons.append([InlineKeyboardButton(text="➕ Створити новий проект", callback_data="proj_new")])
     
+    if show_explore:
+        buttons.append([InlineKeyboardButton(text="🌐 Дослідити проекти", callback_data="proj_discover")])
+    
     return InlineKeyboardMarkup(buttons)
 
-def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, basket_count: int = 0) -> InlineKeyboardMarkup:
+def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, basket_count: int = 0, is_participant: bool = True) -> InlineKeyboardMarkup:
     """
-    Main project dashboard keyboard as designed in implementation_plan.md.
+    Main project dashboard keyboard.
+    If is_participant is False, shows a limited view with a Join button.
     """
+    if not is_participant:
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("📋 Переглянути предмети", callback_data=f"proj_items_{project_id}")],
+            [InlineKeyboardButton("🤝 ПРИЄДНАТИСЬ", callback_data=f"proj_join_{project_id}")],
+            [InlineKeyboardButton("ℹ️ Інформація підписано", callback_data=f"proj_info_{project_id}")],
+            [InlineKeyboardButton("🔙 До списку", callback_data="proj_list")]
+        ])
+
     keyboard = [
         # Row 1: Main actions
         [
@@ -35,7 +47,7 @@ def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, ba
         ]
     ]
     
-    # Row 3: Management (Admin/Creator only actions usually, but we'll show them for now)
+    # Row 3: Management
     manage_row = []
     if is_creator:
         manage_row.append(InlineKeyboardButton("⚙️ Керування", callback_data=f"proj_manage_{project_id}"))
@@ -46,7 +58,7 @@ def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, ba
     keyboard.extend([
         # Row 4: Extra
         [
-            InlineKeyboardButton("🔔 Налаштування", callback_data=f"proj_settings_{project_id}"),
+            InlineKeyboardButton("⚙️ Налаштування", callback_data=f"proj_settings_{project_id}"),
             InlineKeyboardButton("📤 Поділитись", callback_data=f"proj_share_{project_id}")
         ],
         # Row 5: Navigation
@@ -118,7 +130,7 @@ def get_verification_keyboard() -> InlineKeyboardMarkup:
     """
     keyboard = [
         [InlineKeyboardButton("✅ Сам виконавець", callback_data="verify_self")],
-        [InlineKeyboardButton("👤 Певна особа (перевіряючий)", callback_data="verify_assigned")],
+        [InlineKeyboardButton("👤 Певна особа (перевіряючий)", callback_data="verify_verifier")],
         [InlineKeyboardButton("👥 Кілька свідків (1-3)", callback_data="verify_witnesses")],
         [InlineKeyboardButton("⭐ Тільки організатор", callback_data="verify_organizer")]
     ]

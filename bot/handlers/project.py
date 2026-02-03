@@ -9,7 +9,7 @@ from telegram.ext import ContextTypes, ConversationHandler, CommandHandler, Mess
 
 from bot.middleware.db import db_session
 from bot.utils.helpers import generate_invite_code
-from database.models import User, Project
+from database.models import User, Project, VerificationType
 from database.crud import create_project
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,8 @@ CAT_SELECT, ITEM_NAME, ITEM_DETAILS, VERIFY_SELECT = range(3, 7)
 CONTRIB_AMOUNT = 8
 # Project Editing
 EDIT_TITLE, EDIT_DESC, EDIT_DATE = range(10, 13)
+# Category Addition
+CAT_NAME = 20
 
 @db_session
 async def start_new_project(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, **kwargs):
@@ -97,6 +99,7 @@ async def get_date_and_finish(update: Update, context: ContextTypes.DEFAULT_TYPE
         description=description,
         event_date=event_date
     )
+    await session.commit()
     
     await update.message.reply_text(
         f"🎉 **Проект успішно створено!**\n\n"
@@ -136,7 +139,11 @@ async def projects_list(update: Update, context: ContextTypes.DEFAULT_TYPE, user
         )
         return
 
+    from bot.utils.helpers import escape_markdown
     text = "📂 **Твої проекти:**\n\nОбери проект для перегляду та керування:"
+    
+    # Simple list as message, with buttons in keyboard
+    # Labels in buttons don't need markdown escaping usually, but let's be safe with title usage elsewhere
     
     await update.message.reply_text(
         text, 
@@ -155,7 +162,7 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
     
     project_id = int(query.data.split("_")[-1])
     
-    from database.crud import get_project_by_id
+    from database.crud import get_project_by_id, is_user_participant
     from bot.keyboards.project import get_project_dashboard_keyboard
     from bot.utils.helpers import format_datetime
     
@@ -200,11 +207,62 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
     if total_items_count == 0:
         text += "📦 Жодних елементів ще не додано."
     
+    # Check if user is participant
+    is_participant = await is_user_participant(session, project_id, user.id)
+    
     await query.edit_message_text(
         text,
         parse_mode="Markdown",
-        reply_markup=get_project_dashboard_keyboard(project_id, is_creator, basket_count)
+        reply_markup=get_project_dashboard_keyboard(project_id, is_creator, basket_count, is_participant=is_participant)
     )
+
+@db_session
+async def discover_projects_list(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, session=None, **kwargs):
+    """Shows the list of all active projects for discovery."""
+    if update.callback_query:
+        await update.callback_query.answer()
+        message = update.effective_message
+    else:
+        message = update.message
+        
+    from database.crud import get_all_projects
+    from bot.keyboards.project import get_projects_list_keyboard
+    
+    projects = await get_all_projects(session)
+    
+    if not projects:
+        text = "🔍 **Дослідження проектів**\n\nНаразі немає жодного активного проекту. Стань першим — створи свій! 🚀"
+        if update.callback_query:
+            await update.callback_query.edit_message_reply_markup(reply_markup=get_projects_list_keyboard([], show_explore=False))
+            await update.callback_query.edit_message_text(text, parse_mode="Markdown")
+        else:
+            await message.reply_text(text, parse_mode="Markdown", reply_markup=get_projects_list_keyboard([], show_explore=False))
+        return
+
+    text = "🌐 **Усі проекти в мережі:**\n\nОбери проект, щоб переглянути деталі та приєднатися:"
+    
+    if update.callback_query:
+        await update.callback_query.edit_message_text(text, parse_mode="Markdown", reply_markup=get_projects_list_keyboard(projects, show_explore=False))
+    else:
+        await message.reply_text(text, parse_mode="Markdown", reply_markup=get_projects_list_keyboard(projects, show_explore=False))
+
+@db_session
+async def join_project_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """Adds user as a participant to the project."""
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import add_project_participant
+    
+    await add_project_participant(session, project_id, user.id)
+    await session.commit()
+    
+    await query.answer("✅ Ви приєдналися до проекту!", show_alert=True)
+    
+    # Refresh dashboard
+    await view_project_dashboard(update, context, user=user, session=session, **kwargs)
 
 @db_session
 async def view_project_management(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, session=None, **kwargs):
@@ -287,12 +345,69 @@ async def handle_std_category(update: Update, context: ContextTypes.DEFAULT_TYPE
         icon=icon,
         is_custom=False
     )
+    await session.commit()
     
     await query.edit_message_text(
         f"✅ Категорію **{name}** успішно додано!",
         parse_mode="Markdown",
         reply_markup=get_project_management_keyboard(project_id)
     )
+
+@db_session
+async def start_add_custom_category(update: Update, context: ContextTypes.DEFAULT_TYPE, **kwargs):
+    """Starts the custom category name prompt."""
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    context.user_data['active_project_id'] = project_id
+    
+    await query.edit_message_text(
+        "✍️ **Своя категорія**\n\nВведи назву для нової категорії (напряклад: *Оренда будиночку* або *Подарунки*):",
+        parse_mode="Markdown"
+    )
+    return CAT_NAME
+
+@db_session
+async def handle_custom_category_name(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
+    """Saves the custom category."""
+    name = update.message.text
+    project_id = context.user_data.get('active_project_id')
+    
+    if not project_id:
+        await update.message.reply_text("❌ Помилка: Проект не знайдено. Почни знову з /projects.")
+        return ConversationHandler.END
+        
+    from database.models import CategoryType
+    from database.crud import create_category
+    from bot.keyboards.project import get_project_management_keyboard
+    
+    # Create category in DB (icon is generic for custom)
+    await create_category(
+        session,
+        project_id=project_id,
+        name=name,
+        category_type=CategoryType.CUSTOM,
+        icon="📁",
+        is_custom=True
+    )
+    await session.commit()
+    
+    await update.message.reply_text(
+        f"✅ Власну категорію **{name}** успішно додано!",
+        parse_mode="Markdown",
+        reply_markup=get_project_management_keyboard(project_id)
+    )
+    
+    return ConversationHandler.END
+
+add_category_handler = ConversationHandler(
+    entry_points=[CallbackQueryHandler(start_add_custom_category, pattern="^cat_custom_")],
+    states={
+        CAT_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_custom_category_name)],
+    },
+    fallbacks=[CommandHandler("cancel", cancel)],
+)
 
 @db_session
 async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, project_id=None, **kwargs):
@@ -1006,8 +1121,9 @@ async def handle_item_verification(update: Update, context: ContextTypes.DEFAULT
         name=context.user_data['item_name'],
         quantity_total=context.user_data['item_qty'],
         estimated_cost=context.user_data['item_cost'],
-        # verification logic to be enhanced in models/crud later
+        verification_type=VerificationType(verify_type) if verify_type in [v.value for v in VerificationType] else VerificationType.SELF
     )
+    await session.commit()
     
     await query.answer(f"✅ Предмет {context.user_data['item_name']} успішно додано!", show_alert=True)
     
