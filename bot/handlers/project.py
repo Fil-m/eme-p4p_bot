@@ -154,6 +154,8 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
         await query.edit_message_text("❌ Проект не знайдено.")
         return
 
+    from bot.utils.helpers import escape_markdown
+    
     # Check if user is creator (or has organizer role - to be implemented)
     is_creator = project.creator_id == user.id
     
@@ -161,9 +163,9 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
     basket_count = 0 
     
     text = (
-        f"🎉 **{project.title}**\n"
+        f"🎉 **{escape_markdown(project.title)}**\n"
         f"📅 Дата: {format_datetime(project.event_date)}\n"
-        f"👤 Створив: {project.creator.first_name}\n"
+        f"👤 Створив: {escape_markdown(project.creator.first_name)}\n"
         f"🔑 Код: `{project.invite_code}`\n\n"
         f"━━━━━━━━━━━━━━━━━\n"
         f"📊 **ПРОГРЕС**\n"
@@ -182,7 +184,7 @@ async def view_project_dashboard(update: Update, context: ContextTypes.DEFAULT_T
     )
 
 @db_session
-async def view_project_management(update: Update, context: ContextTypes.DEFAULT_TYPE, user_id=None, session=None, **kwargs):
+async def view_project_management(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, session=None, **kwargs):
     """
     Shows the management menu for the project.
     Callback data: proj_manage_{project_id}
@@ -235,6 +237,7 @@ async def handle_std_category(update: Update, context: ContextTypes.DEFAULT_TYPE
     
     from database.models import CategoryType
     from database.crud import create_category
+    from bot.keyboards.project import get_project_management_keyboard
     
     standards = [
         ("🍖 Їжа", CategoryType.MATERIAL),
@@ -350,7 +353,7 @@ async def start_add_item(update: Update, context: ContextTypes.DEFAULT_TYPE, ses
     context.user_data['active_project_id'] = project_id
     
     from database.crud import get_project_categories
-    from bot.keyboards.project import get_categories_selection_keyboard
+    from bot.keyboards.project import get_categories_selection_keyboard, get_project_management_keyboard
     
     categories = await get_project_categories(session, project_id)
     
@@ -426,6 +429,7 @@ async def handle_item_verification(update: Update, context: ContextTypes.DEFAULT
     project_id = context.user_data['active_project_id']
     
     from database.crud import create_item
+    from bot.keyboards.project import get_project_management_keyboard
     
     # Create item in DB
     await create_item(

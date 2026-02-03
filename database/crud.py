@@ -111,7 +111,10 @@ async def get_project_by_id(session: AsyncSession, project_id: int) -> Optional[
     """Get project by ID with all relationships loaded."""
     result = await session.execute(
         select(Project)
-        .options(selectinload(Project.categories))
+        .options(
+            selectinload(Project.categories),
+            selectinload(Project.creator)
+        )
         .where(Project.id == project_id)
     )
     return result.scalar_one_or_none()
