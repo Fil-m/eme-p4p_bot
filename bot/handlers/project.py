@@ -240,15 +240,15 @@ async def handle_std_category(update: Update, context: ContextTypes.DEFAULT_TYPE
     from bot.keyboards.project import get_project_management_keyboard
     
     standards = [
-        ("🍖 Їжа", CategoryType.MATERIAL),
-        ("🍺 Напої", CategoryType.MATERIAL),
-        ("🔧 Обладнання", CategoryType.MATERIAL),
-        ("🔥 Витратні матеріали", CategoryType.MATERIAL),
-        ("🎮 Розваги", CategoryType.MATERIAL),
-        ("👥 Ролі", CategoryType.ROLE),
-        ("💪 Завдання", CategoryType.TASK),
+        ("🍖 Їжа", CategoryType.FOOD),
+        ("🍺 Напої", CategoryType.DRINKS),
+        ("🔧 Обладнання", CategoryType.EQUIPMENT),
+        ("🔥 Витратні матеріали", CategoryType.CONSUMABLES),
+        ("🎮 Розваги", CategoryType.ENTERTAINMENT),
+        ("👥 Ролі", CategoryType.ROLES),
+        ("💪 Завдання", CategoryType.TASKS),
         ("🚗 Логістика", CategoryType.LOGISTICS),
-        ("💰 Додаткові витрати", CategoryType.FINANCE)
+        ("💰 Додаткові витрати", CategoryType.FINANCES)
     ]
     
     name, cat_type = standards[std_index]
