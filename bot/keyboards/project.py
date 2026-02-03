@@ -1,0 +1,125 @@
+"""
+Inline keyboards for project management.
+"""
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from database.models import Project
+
+def get_projects_list_keyboard(projects: list[Project]) -> InlineKeyboardMarkup:
+    """
+    Creates a keyboard with a list of projects.
+    """
+    buttons = []
+    for project in projects:
+        buttons.append([InlineKeyboardButton(text=f"📂 {project.title}", callback_data=f"proj_view_{project.id}")])
+    
+    # Add a button to create a new project
+    buttons.append([InlineKeyboardButton(text="➕ Створити новий проект", callback_data="proj_new")])
+    
+    return InlineKeyboardMarkup(buttons)
+
+def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, basket_count: int = 0) -> InlineKeyboardMarkup:
+    """
+    Main project dashboard keyboard as designed in implementation_plan.md.
+    """
+    keyboard = [
+        # Row 1: Main actions
+        [
+            InlineKeyboardButton("📋 Переглянути все", callback_data=f"proj_items_{project_id}"),
+            InlineKeyboardButton(f"🛒 Мій кошик ({basket_count})", callback_data=f"proj_basket_{project_id}")
+        ],
+        # Row 2: User data
+        [
+            InlineKeyboardButton("💰 Мої внески", callback_data=f"proj_claims_{project_id}"),
+            InlineKeyboardButton("📊 Статистика", callback_data=f"proj_stats_{project_id}")
+        ]
+    ]
+    
+    # Row 3: Management (Admin/Creator only actions usually, but we'll show them for now)
+    manage_row = []
+    if is_creator:
+        manage_row.append(InlineKeyboardButton("⚙️ Керування", callback_data=f"proj_manage_{project_id}"))
+    
+    manage_row.append(InlineKeyboardButton("✏️ Редагувати", callback_data=f"proj_edit_{project_id}"))
+    keyboard.append(manage_row)
+    
+    keyboard.extend([
+        # Row 4: Extra
+        [
+            InlineKeyboardButton("🔔 Налаштування", callback_data=f"proj_settings_{project_id}"),
+            InlineKeyboardButton("📤 Поділитись", callback_data=f"proj_share_{project_id}")
+        ],
+        # Row 5: Navigation
+        [
+            InlineKeyboardButton("❌ Закрити", callback_data="proj_close"),
+            InlineKeyboardButton("ℹ️ Інфо", callback_data=f"proj_info_{project_id}")
+        ]
+    ])
+    
+    return InlineKeyboardMarkup(keyboard)
+
+def get_project_management_keyboard(project_id: int) -> InlineKeyboardMarkup:
+    """
+    Management menu for organizers/creator.
+    """
+    keyboard = [
+        [InlineKeyboardButton("➕ Додати предмет", callback_data=f"item_add_{project_id}")],
+        [InlineKeyboardButton("📁 Нова категорія", callback_data=f"cat_add_{project_id}")],
+        [InlineKeyboardButton("🗑️ Видалити елемент", callback_data=f"item_del_list_{project_id}")],
+        [InlineKeyboardButton("🔙 Назад до проекту", callback_data=f"proj_view_{project_id}")]
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+def get_standard_categories_keyboard(project_id: int) -> InlineKeyboardMarkup:
+    """
+    Keyboard with standard category templates.
+    """
+    from database.models import CategoryType
+    
+    standards = [
+        ("🍖 Їжа", CategoryType.MATERIAL),
+        ("🍺 Напої", CategoryType.MATERIAL),
+        ("🔧 Обладнання", CategoryType.MATERIAL),
+        ("🔥 Витратні матеріали", CategoryType.MATERIAL),
+        ("🎮 Розваги", CategoryType.MATERIAL),
+        ("👥 Ролі", CategoryType.ROLE),
+        ("💪 Завдання", CategoryType.TASK),
+        ("🚗 Логістика", CategoryType.LOGISTICS),
+        ("💰 Додаткові витрати", CategoryType.FINANCE)
+    ]
+    
+    keyboard = []
+    # Two columns
+    for i in range(0, len(standards), 2):
+        row = [InlineKeyboardButton(standards[i][0], callback_data=f"cat_std_{project_id}_{i}")]
+        if i + 1 < len(standards):
+            row.append(InlineKeyboardButton(standards[i+1][0], callback_data=f"cat_std_{project_id}_{i+1}"))
+        keyboard.append(row)
+        
+    keyboard.append([InlineKeyboardButton("✍️ Своя категорія", callback_data=f"cat_custom_{project_id}")])
+    keyboard.append([InlineKeyboardButton("🔙 Назад", callback_data=f"proj_manage_{project_id}")])
+    
+    return InlineKeyboardMarkup(keyboard)
+
+def get_categories_selection_keyboard(project_id: int, categories: list) -> InlineKeyboardMarkup:
+    """
+    Keyboard for selecting a category when adding an item.
+    """
+    keyboard = []
+    for cat in categories:
+        keyboard.append([InlineKeyboardButton(f"{cat.icon} {cat.name}", callback_data=f"item_cat_select_{project_id}_{cat.id}")])
+    
+    keyboard.append([InlineKeyboardButton("🔙 Назад", callback_data=f"proj_manage_{project_id}")])
+    return InlineKeyboardMarkup(keyboard)
+
+def get_verification_keyboard() -> InlineKeyboardMarkup:
+    """
+    Keyboard for selecting verification type.
+    """
+    keyboard = [
+        [InlineKeyboardButton("✅ Сам виконавець", callback_data="verify_self")],
+        [InlineKeyboardButton("👤 Певна особа (перевіряючий)", callback_data="verify_assigned")],
+        [InlineKeyboardButton("👥 Кілька свідків (1-3)", callback_data="verify_witnesses")],
+        [InlineKeyboardButton("⭐ Тільки організатор", callback_data="verify_organizer")]
+    ]
+    return InlineKeyboardMarkup(keyboard)

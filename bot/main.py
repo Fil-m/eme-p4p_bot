@@ -4,6 +4,8 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 from config.settings import BOT_TOKEN, LOG_LEVEL
 from database.database import init_database, create_tables, close_database
+from bot.handlers.common import start, help_command
+from bot.handlers.project import new_project_handler, projects_list
 
 # Configure logging
 logging.basicConfig(
@@ -12,54 +14,59 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handler for the /start command."""
-    await update.message.reply_text(
-        "Привіт! Я EME P4P Bot. Я допоможу тобі організувати подію.\n"
-        "Використовуй /help, щоб дізнатися більше."
-    )
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handler for the /help command."""
-    await update.message.reply_text(
-        "Я можу допомогти тобі:\n"
-        "1. Створити проект події\n"
-        "2. Розподілити ролі та завдання\n"
-        "3. Відстежувати хто що принесе\n"
-        "4. Вести фінансовий облік\n\n"
-        "Команди:\n"
-        "/start - Почати роботу\n"
-        "/new - Створити новий проект\n"
-        "/projects - Ваші проекти\n"
-        "/help - Довідка"
-    )
-
-async def main():
-    """Main function to start the bot."""
-    # Initialize database
-    logger.info("Initializing database...")
-    init_database()
+async def post_init(application):
+    """
+    Hook to initialize database tables after the application is created.
+    """
+    logger.info("Running post_init: Creating database tables...")
     await create_tables()
-    logger.info("Database initialized successfully")
-    
-    # Create the Application
-    application = ApplicationBuilder().token(BOT_TOKEN).build()
+    logger.info("Database tables verified.")
 
-    # Add handlers
+def main():
+    """Main function to start the bot."""
+    # Step 1: Initialize database engine
+    logger.info("Initializing database engine...")
+    init_database()
+    
+    # Step 2: Build the Application
+    # We use post_init to handle async table creation
+    application = ApplicationBuilder().token(BOT_TOKEN).post_init(post_init).build()
+
+    # Step 3: Add handlers
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("projects", projects_list))
+    application.add_handler(new_project_handler)
 
-    # Start the Bot
-    logger.info("Starting bot...")
-    try:
-        await application.run_polling()
-    finally:
-        # Cleanup on shutdown
-        logger.info("Shutting down...")
-        await close_database()
+    # Callback handlers
+    from bot.handlers.project import (
+        view_project_dashboard, view_project_management, 
+        view_add_category, handle_std_category, 
+        add_item_handler, view_project_items
+    )
+    from telegram.ext import CallbackQueryHandler
+    
+    application.add_handler(add_item_handler)
+    application.add_handler(CallbackQueryHandler(view_project_dashboard, pattern="^proj_view_"))
+    application.add_handler(CallbackQueryHandler(view_project_management, pattern="^proj_manage_"))
+    application.add_handler(CallbackQueryHandler(view_add_category, pattern="^cat_add_"))
+    application.add_handler(CallbackQueryHandler(handle_std_category, pattern="^cat_std_"))
+    application.add_handler(CallbackQueryHandler(view_project_items, pattern="^proj_items_"))
+    
+    # Generic callback to close messages
+    async def close_callback(update, context):
+        await update.callback_query.answer()
+        await update.callback_query.message.delete()
+        
+    application.add_handler(CallbackQueryHandler(close_callback, pattern="^proj_close$"))
+
+    # Step 4: Start the Bot
+    logger.info("Starting bot polling...")
+    application.run_polling()
+    # Note: run_polling handles its own event loop and shutdown
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        main()
     except (KeyboardInterrupt, SystemExit):
-        logger.info("Bot stopped.")
+        logger.info("Bot signal received, stopping...")
