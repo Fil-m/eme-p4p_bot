@@ -1,0 +1,14 @@
+Integration Test Results - 2026-02-03 21:40:27.977154
+======================================================================
+
+PASS: User 1 (Creator) registered via /start
+PASS: User 2 (Participant) registered via /start
+PASS: Empty projects list message shown correctly
+ERROR: Projects List (With Data) failed: (sqlite3.IntegrityError) UNIQUE constraint failed: projects.invite_code
+[SQL: INSERT INTO projects (creator_id, title, description, event_date, location, status, invite_code, telegram_group_id, created_at, updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)]
+[parameters: (6, 'Integration Test Project', 'Test project for integration testing', None, None, 'PLANNING', 'INTTEST', None, '2026-02-03 20:40:27.924929', '2026-02-03 20:40:27.924929', None)]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)
+PASS: User joined via invite link successfully
+PASS: Participant sees 1 project(s)
+FAIL: Dashboard callback didn't edit message
+FAIL: Add category callback didn't respond

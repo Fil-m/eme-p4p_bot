@@ -1,0 +1,30 @@
+﻿Using database: data/eme_p4p.db
+
+============================================================
+USERS:
+============================================================
+ID: 1, Telegram ID: 280112075, Name: Taras, Username: robosapiens
+python : Traceback (most recent call last):
+At line:1 char:1
++ python check_db.py 2>&1 | Out-File -Encoding UTF8 db_check_result.txt ...
++ ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "D:\dev\eme-p4p_bot\check_db.py", line 90, in <module>
+    asyncio.run(check_database())
+  File "C:\Program Files\Python312\Lib\asyncio\runners.py", line 194, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\asyncio\runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\asyncio\base_events.py", line 687, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "D:\dev\eme-p4p_bot\check_db.py", line 37, in check_database
+    print(f"ID: {row[0]}, Telegram ID: {row[1]}, Name: {row[2] or 'N/A'}, Username: {row[3] or 'N/A'}")
+  File "C:\Program Files\Python312\Lib\encodings\cp1251.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u1160' in position 37: character maps to <undefined>

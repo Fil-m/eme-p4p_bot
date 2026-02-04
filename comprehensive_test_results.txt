@@ -1,0 +1,19 @@
+Comprehensive Test Results - 2026-02-03 22:23:52.600505
+======================================================================
+
+Total: 11
+Passed: 6
+Failed: 0
+Errors: 5
+
+PASS: Project created: ID=11, Code=TEST222352
+ERROR: Category addition failed: 'charmap' codec can't encode character '\U0001f356' in position 41: character maps to <undefined>
+ERROR: Item addition failed: 'charmap' codec can't encode character '\u2192' in position 64: character maps to <undefined>
+ERROR: Project view failed: Expected 3 categories, got 1
+PASS: Учасник 1 joined project
+PASS: Учасник 2 joined project
+PASS: Учасник 3 joined project
+PASS: All items are viewable and available
+ERROR: Item claiming failed: Multiple rows were found when one or none was required
+PASS: Empty basket handled correctly
+ERROR: Empty project test failed: greenlet_spawn has not been called; can't call await_only() here. Was IO attempted in an unexpected place? (Background on this error at: https://sqlalche.me/e/20/xd2s)

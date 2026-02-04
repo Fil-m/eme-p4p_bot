@@ -1,0 +1,12 @@
+Test Results - 2026-02-03 20:32:00.259022
+============================================================
+Passed: 9
+Failed: 0
+Errors: 1
+
+
+Errors:
+  - Project Creation: (sqlite3.IntegrityError) UNIQUE constraint failed: projects.invite_code
+[SQL: INSERT INTO projects (creator_id, title, description, event_date, location, status, invite_code, telegram_group_id, created_at, updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)]
+[parameters: (3, 'Test Project', 'Test description', None, None, 'PLANNING', 'TEST123', None, '2026-02-03 19:31:59.901768', '2026-02-03 19:31:59.901768', None)]
+(Background on this error at: https://sqlalche.me/e/20/gkpj)
