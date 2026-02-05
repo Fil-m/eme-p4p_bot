@@ -9,6 +9,7 @@ from telegram.ext import ContextTypes, ConversationHandler, CommandHandler, Mess
 
 from bot.middleware.db import db_session
 from bot.utils.helpers import generate_invite_code
+from bot.utils.permissions import require_project_creator
 from database.models import User, Project, VerificationType
 from database.crud import create_project
 
@@ -124,6 +125,28 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 @db_session
+async def projects_list_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, session=None, **kwargs):
+    """Callback version of projects_list - returns to projects menu."""
+    query = update.callback_query
+    await query.answer()
+    
+    # Reuse the logic but edit message instead of new one
+    from database.crud import get_user_projects
+    from bot.keyboards.project import get_projects_list_keyboard
+    
+    projects = await get_user_projects(session, user.id)
+    
+    text = "📂 **Мої проекти:**\n\nОбери проект для перегляду та керування:"
+    if not projects:
+        text = "📂 **Мої проекти:**\n\nУ тебе ще немає створених проектів. 🕸️"
+
+    await query.edit_message_text(
+        text, 
+        parse_mode="Markdown",
+        reply_markup=get_projects_list_keyboard(projects)
+    )
+
+@db_session
 async def projects_list(update: Update, context: ContextTypes.DEFAULT_TYPE, user: User, session=None, **kwargs):
     """Shows the list of user's projects with inline buttons."""
     from database.crud import get_user_projects
@@ -132,15 +155,19 @@ async def projects_list(update: Update, context: ContextTypes.DEFAULT_TYPE, user
     projects = await get_user_projects(session, user.id)
     
     if not projects:
+        # Fix: Show buttons even if no projects
+        from bot.keyboards.project import get_projects_list_keyboard
+        
         await update.message.reply_text(
-            "У тебе ще немає створених проектів. 🕸️\n\n"
+            "📂 **Мої проекти:**\n\nУ тебе ще немає створених проектів. 🕸️\n\n"
             "Використовуй /new, щоб створити свій перший проект!",
-            parse_mode="Markdown"
+            parse_mode="Markdown",
+            reply_markup=get_projects_list_keyboard([])
         )
         return
 
     from bot.utils.helpers import escape_markdown
-    text = "📂 **Твої проекти:**\n\nОбери проект для перегляду та керування:"
+    text = "📂 **Мої проекти:**\n\nОбери проект для перегляду та керування:"
     
     # Simple list as message, with buttons in keyboard
     # Labels in buttons don't need markdown escaping usually, but let's be safe with title usage elsewhere
@@ -231,7 +258,7 @@ async def discover_projects_list(update: Update, context: ContextTypes.DEFAULT_T
     projects = await get_all_projects(session)
     
     if not projects:
-        text = "🔍 **Дослідження проектів**\n\nНаразі немає жодного активного проекту. Стань першим — створи свій! 🚀"
+        text = "🌐 **Всі проекти**\n\nНаразі немає жодного активного проекту. Стань першим — створи свій! 🚀"
         if update.callback_query:
             await update.callback_query.edit_message_reply_markup(reply_markup=get_projects_list_keyboard([], show_explore=False))
             await update.callback_query.edit_message_text(text, parse_mode="Markdown")
@@ -239,7 +266,7 @@ async def discover_projects_list(update: Update, context: ContextTypes.DEFAULT_T
             await message.reply_text(text, parse_mode="Markdown", reply_markup=get_projects_list_keyboard([], show_explore=False))
         return
 
-    text = "🌐 **Усі проекти в мережі:**\n\nОбери проект, щоб переглянути деталі та приєднатися:"
+    text = "🌐 **Всі проекти:**\n\nОбери проект, щоб переглянути деталі та приєднатися:"
     
     if update.callback_query:
         await update.callback_query.edit_message_text(text, parse_mode="Markdown", reply_markup=get_projects_list_keyboard(projects, show_explore=False))
@@ -354,6 +381,7 @@ async def handle_std_category(update: Update, context: ContextTypes.DEFAULT_TYPE
     )
 
 @db_session
+@require_project_creator
 async def start_add_custom_category(update: Update, context: ContextTypes.DEFAULT_TYPE, **kwargs):
     """Starts the custom category name prompt."""
     query = update.callback_query
@@ -362,6 +390,15 @@ async def start_add_custom_category(update: Update, context: ContextTypes.DEFAUL
     project_id = int(query.data.split("_")[-1])
     context.user_data['active_project_id'] = project_id
     
+    if update.effective_chat.type != "private":
+        bot_username = context.bot.username
+        keyboard = [[InlineKeyboardButton("📩 Перейти в особисті", url=f"https://t.me/{bot_username}?start=cat_custom_{project_id}")]]
+        await query.edit_message_text(
+            "⚠️ Створення нової категорії можливе лише в особистих повідомленнях боту.",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return ConversationHandler.END
+
     await query.edit_message_text(
         "✍️ **Своя категорія**\n\nВведи назву для нової категорії (напряклад: *Оренда будиночку* або *Подарунки*):",
         parse_mode="Markdown"
@@ -490,14 +527,23 @@ async def view_project_items(update: Update, context: ContextTypes.DEFAULT_TYPE,
                     keyboard.append([InlineKeyboardButton(item_label, callback_data=f"basket_add_{project_id}_{item.id}")])
                 elif status_icon == "⚖️":
                     # Show verify button if there are completed but unverified claims
-                    # For MVP, finding the first completed claim to verify
                     comp_claim = next(c for c in claims if c.status == ClaimStatus.COMPLETED)
                     # Don't show verify button to the owner of the claim
                     if comp_claim.user_id != user.id:
                         verify_text = f"✅ Підтвердити: {item.name} ({comp_claim.user.first_name})"
                         keyboard.append([InlineKeyboardButton(verify_text, callback_data=f"claim_verify_{project_id}_{comp_claim.id}")])
                     else:
-                        keyboard.append([InlineKeyboardButton(f"⏳ {item.name} (Чекає свідків)", callback_data="none")])
+                        # Owner sees it's waiting for verification
+                        keyboard.append([InlineKeyboardButton(f"⏳ {item.name} (Очікує підтвердження)", callback_data=f"claim_info_{project_id}_{comp_claim.id}")])
+                elif status_icon == "⏳":
+                    # It's claimed (PENDING). Check if current user is the owner of a pending claim
+                    user_claim = next((c for c in claims if c.user_id == user.id and c.status == ClaimStatus.PENDING), None)
+                    if user_claim:
+                        # Allow owner to manage (mark done)
+                        keyboard.append([InlineKeyboardButton(f"👉 {item.name} (Натисни для дій)", callback_data=f"claim_info_{project_id}_{user_claim.id}")])
+                    else:
+                        # Just show status for others
+                        keyboard.append([InlineKeyboardButton(item_label, callback_data="none")])
                 else:
                     keyboard.append([InlineKeyboardButton(item_label, callback_data="none")])
                 
@@ -715,6 +761,67 @@ async def claim_done_action(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     await view_user_claims(update, context, user=user, session=session, project_id=project_id, **kwargs)
 
 @db_session
+async def view_claim_info(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Shows details of a claim.
+    Callback data: claim_info_{project_id}_{claim_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    parts = query.data.split("_")
+    project_id = int(parts[2])
+    claim_id = int(parts[3])
+    
+    from database.crud import get_claim_by_id
+    from bot.keyboards.project import get_verification_keyboard # Reusing or just back button
+    
+    claim = await get_claim_by_id(session, claim_id)
+    
+    if not claim:
+        await query.answer("❌ Завдання не знайдено", show_alert=True)
+        return
+
+    from bot.utils.helpers import format_quantity, format_datetime
+    from database.models import ClaimStatus
+    
+    status_emoji = "✅" # It's completed/verified if we are here usually
+    
+    text = (
+        f"ℹ️ **Деталі внеску**\n\n"
+        f"📦 Предмет: **{claim.item.name}**\n"
+        f"🔢 Кількість: {format_quantity(claim.quantity, claim.item.quantity_unit)}\n"
+        f"👤 Виконавець: {claim.user.first_name}\n"
+        f"🕒 Дата виконання: {format_datetime(claim.completed_at) if claim.completed_at else 'Н/Д'}\n"
+        f"📝 Нотатка: {claim.note if claim.note else '—'}\n"
+    )
+    
+    if claim.verification_confirmations:
+        text += f"\n👥 **Підтвердження ({len(claim.verification_confirmations)}):**\n"
+        # We could list witnesses here if needed
+        
+    keyboard = []
+    
+    # Contextual Actions
+    # 1. If PENDING and user is owner -> Mark Done
+    if claim.status == ClaimStatus.PENDING and claim.user_id == user.id:
+        keyboard.append([InlineKeyboardButton("✅ Позначити виконаним", callback_data=f"claim_done_{project_id}_{claim.id}")])
+        
+    # 2. If COMPLETED and user is NOT owner -> Verify (Witness/Organizer)
+    # TODO: Add specific witness logic if needed, but for now allow participants to verify
+    if claim.status == ClaimStatus.COMPLETED and claim.user_id != user.id:
+        keyboard.append([InlineKeyboardButton("✅ Підтвердити виконання", callback_data=f"claim_verify_{project_id}_{claim.id}")])
+        
+    keyboard.append([InlineKeyboardButton("🔙 Назад до списку", callback_data=f"proj_items_{project_id}")])
+    
+    await query.edit_message_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+
+@db_session
 async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
     """
     Adds a witness confirmation to a claim.
@@ -747,7 +854,9 @@ async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
         
     # Re-fetch with confirmations
-    claim = await get_claim_by_id(session, claim_id)
+    # Force refresh to get new confirmation count from DB/session
+    # Since we added via ID, backref might not have fired if object was loaded
+    await session.refresh(claim, attribute_names=['verification_confirmations'])
     
     # Check if we have enough witnesses (MVP: 1 witness for others)
     # TODO: Use item.verification_required_count
@@ -757,6 +866,7 @@ async def verify_claim_action(update: Update, context: ContextTypes.DEFAULT_TYPE
     else:
         await query.answer("✅ Твій голос враховано! Потрібно більше свідків.", show_alert=True)
         
+    await session.commit()
     await view_project_items(update, context, user=user, session=session, project_id=project_id, **kwargs)
 
 @db_session
@@ -838,7 +948,6 @@ async def view_project_stats(update: Update, context: ContextTypes.DEFAULT_TYPE,
             text += f"• {c.item.name}: {format_money(float(c.actual_cost))} ({c.user.first_name})\n"
             
     keyboard = [
-        [InlineKeyboardButton("💵 Додати внесок", callback_data=f"contrib_add_{project_id}")],
         [InlineKeyboardButton("🔙 Назад", callback_data=f"proj_view_{project_id}")]
     ]
     
@@ -970,7 +1079,7 @@ edit_project_handler = ConversationHandler(
 async def start_add_contribution(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
     """
     Starts the financial contribution wizard.
-    Callback data: proj_stats_{project_id} (Reusing stats button for now as 'Contributions' view)
+    Callback data: contrib_add_{project_id}
     """
     query = update.callback_query
     await query.answer()
@@ -978,6 +1087,15 @@ async def start_add_contribution(update: Update, context: ContextTypes.DEFAULT_T
     project_id = int(query.data.split("_")[-1])
     context.user_data['active_project_id'] = project_id
     
+    if update.effective_chat.type != "private":
+        bot_username = context.bot.username
+        keyboard = [[InlineKeyboardButton("📩 Перейти в особисті", url=f"https://t.me/{bot_username}?start=contrib_add_{project_id}")]]
+        await query.edit_message_text(
+            "⚠️ Додавання внеску можливе лише в особистих повідомленнях боту.",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return ConversationHandler.END
+
     await query.edit_message_text(
         "💰 **Додати фінансовий внесок**\n\nВведи суму грошей, яку ти хочеш передати в загальний бюджет проекту:",
         parse_mode="Markdown"
@@ -1023,6 +1141,7 @@ add_contrib_handler = ConversationHandler(
 )
 
 @db_session
+@require_project_creator
 async def start_add_item(update: Update, context: ContextTypes.DEFAULT_TYPE, session=None, **kwargs):
     """
     Starts the item addition wizard.
@@ -1037,6 +1156,20 @@ async def start_add_item(update: Update, context: ContextTypes.DEFAULT_TYPE, ses
     from database.crud import get_project_categories
     from bot.keyboards.project import get_categories_selection_keyboard, get_project_management_keyboard
     
+    if update.effective_chat.type != "private":
+        bot_username = context.bot.username
+        # Deep link to start adding item
+        # We can use start=add_item_{project_id} if we implement deep linking, 
+        # OR just tell them to go to PM. 
+        # Simple for now: Just a button to the bot.
+        
+        keyboard = [[InlineKeyboardButton("📩 Перейти в особисті", url=f"https://t.me/{bot_username}?start=item_add_{project_id}")]]
+        await query.edit_message_text(
+            "⚠️ Додавання предметів можливе лише в особистих повідомленнях боту.",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return ConversationHandler.END
+
     categories = await get_project_categories(session, project_id)
     
     if not categories:
@@ -1084,12 +1217,33 @@ async def handle_item_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_item_details(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Saves details and asks for verification type."""
     text = update.message.text
-    try:
-        qty, cost = map(float, text.split())
-        context.user_data['item_qty'] = qty
-        context.user_data['item_cost'] = cost
-    except ValueError:
-        await update.message.reply_text("❌ Неправильний формат. Введи два числа через пробіл (напр. `3 450`).")
+    import re
+    # Robust parsing: find any two numbers (int or float) in the text
+    # This allows "3 kg 450 uah", "3 450", "3.5L 100", etc.
+    # Regex explanation:
+    # (\d+(?:[.,]\d+)?)  -> Capture group 1: Number (integer or float with . or ,)
+    # .*?                -> Non-greedy match of any text in between
+    # (\d+(?:[.,]\d+)?)  -> Capture group 2: Second number
+    match = re.search(r"(\d+(?:[.,]\d+)?).*?(\d+(?:[.,]\d+)?)", text)
+    
+    if match:
+        try:
+            qty_str = match.group(1).replace(',', '.')
+            cost_str = match.group(2).replace(',', '.')
+            
+            qty = float(qty_str)
+            cost = float(cost_str)
+            
+            context.user_data['item_qty'] = qty
+            context.user_data['item_cost'] = cost
+        except ValueError:
+             await update.message.reply_text("❌ Помилка чисел. Спробуй ще раз (наприклад `3 450`).")
+             return ITEM_DETAILS
+    else:
+        # Fallback to strict split if regex fails (though regex is quite broad)
+        # or just try to find at least one number? 
+        # For now, if strict 2 numbers aren't found, ask again.
+        await update.message.reply_text("❌ Не знайдено двох чисел (кількість та ціна). Введи наприклад: `3 кг 450 грн` або `5 0`.")
         return ITEM_DETAILS
         
     from bot.keyboards.project import get_verification_keyboard
@@ -1182,10 +1336,37 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 # Define the ConversationHandler
+async def fallback_to_manage(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handles 'Back' button during item addition to exit conversation."""
+    query = update.callback_query
+    await query.answer()
+    
+    # We need to extract project_id to show the menu
+    # format: proj_manage_{project_id}
+    try:
+        project_id = int(query.data.split("_")[-1])
+        from bot.keyboards.project import get_project_management_keyboard
+        
+        await query.edit_message_text(
+            "⚙️ **Керування проектом**\n\nОбери дію:",
+            parse_mode="Markdown",
+            reply_markup=get_project_management_keyboard(project_id)
+        )
+    except Exception:
+        # Fallback if something is wrong
+        await query.edit_message_text("🔙 Повернулися назад.")
+        
+    context.user_data.clear()
+    return ConversationHandler.END
+
+# Define the ConversationHandler
 add_item_handler = ConversationHandler(
     entry_points=[CallbackQueryHandler(start_add_item, pattern="^item_add_")],
     states={
-        CAT_SELECT: [CallbackQueryHandler(handle_item_cat_selection, pattern="^item_cat_select_")],
+        CAT_SELECT: [
+            CallbackQueryHandler(handle_item_cat_selection, pattern="^item_cat_select_"),
+            CallbackQueryHandler(fallback_to_manage, pattern="^proj_manage_") # Back button trap fix
+        ],
         ITEM_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_item_name)],
         ITEM_DETAILS: [MessageHandler(filters.TEXT & ~filters.COMMAND, handle_item_details)],
         VERIFY_SELECT: [CallbackQueryHandler(handle_item_verification, pattern="^verify_")],
@@ -1233,7 +1414,10 @@ async def view_project_settings(update: Update, context: ContextTypes.DEFAULT_TY
         ])
     )
 
+from bot.utils.permissions import require_project_creator
+
 @db_session
+@require_project_creator
 async def view_delete_list(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, project_id=None, **kwargs):
     """
     Shows a list of items to delete.
@@ -1249,6 +1433,7 @@ async def view_delete_list(update: Update, context: ContextTypes.DEFAULT_TYPE, u
     from bot.keyboards.project import get_delete_list_keyboard, get_project_management_keyboard
     
     project = await get_project_by_id(session, project_id)
+    # Check is redundant here due to decorator but good for type hinting
     if not project:
         await query.edit_message_text("❌ Проект не знайдено.")
         return
@@ -1274,6 +1459,7 @@ async def view_delete_list(update: Update, context: ContextTypes.DEFAULT_TYPE, u
     )
 
 @db_session
+@require_project_creator
 async def item_delete_action(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
     """
     Deletes an item.
@@ -1301,3 +1487,58 @@ async def item_delete_action(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await view_delete_list(update, context, user=user, session=session, project_id=project_id, **kwargs)
     else:
         await query.answer("❌ Не вдалося видалити предмет.", show_alert=True)
+
+@db_session
+@require_project_creator
+async def ask_delete_project(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Confirms project deletion.
+    Callback data: proj_delete_ask_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    keyboard = [
+        [InlineKeyboardButton("✅ ТАК, ВИДАЛИТИ", callback_data=f"proj_delete_confirm_{project_id}")],
+        [InlineKeyboardButton("🔙 Ні, я передумав", callback_data=f"proj_manage_{project_id}")]
+    ]
+    
+    await query.edit_message_text(
+        "⛔ **УВАГА! ВИДАЛЕННЯ ПРОЕКТУ** ⛔\n\n"
+        "Ви збираєтесь видалити цей проект та ВСІ пов'язані дані (категорії, предмети, внески).\n"
+        "Цю дію **неможливо** відмінити.\n\n"
+        "Ви впевнені?",
+        parse_mode="Markdown",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+@db_session
+async def confirm_delete_project(update: Update, context: ContextTypes.DEFAULT_TYPE, user=None, session=None, **kwargs):
+    """
+    Executes project deletion.
+    Callback data: proj_delete_confirm_{project_id}
+    """
+    query = update.callback_query
+    await query.answer()
+    
+    project_id = int(query.data.split("_")[-1])
+    
+    from database.crud import delete_project
+    
+    success = await delete_project(session, project_id)
+    await session.commit()
+    
+    if success:
+        await query.edit_message_text(
+            "🗑️ Проект успішно видалено.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 До списку проектів", callback_data="proj_list")]])
+        )
+    else:
+        await query.edit_message_text(
+            "❌ Помилка видалення проекту.",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 До списку проектів", callback_data="proj_list")]])
+        )

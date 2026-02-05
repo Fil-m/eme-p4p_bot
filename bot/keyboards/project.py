@@ -17,7 +17,7 @@ def get_projects_list_keyboard(projects: list[Project], show_explore: bool = Tru
     buttons.append([InlineKeyboardButton(text="➕ Створити новий проект", callback_data="proj_new")])
     
     if show_explore:
-        buttons.append([InlineKeyboardButton(text="🌐 Дослідити проекти", callback_data="proj_discover")])
+        buttons.append([InlineKeyboardButton(text="🌐 Всі проекти", callback_data="proj_discover")])
     
     return InlineKeyboardMarkup(buttons)
 
@@ -30,7 +30,7 @@ def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, ba
         return InlineKeyboardMarkup([
             [InlineKeyboardButton("📋 Переглянути предмети", callback_data=f"proj_items_{project_id}")],
             [InlineKeyboardButton("🤝 ПРИЄДНАТИСЬ", callback_data=f"proj_join_{project_id}")],
-            [InlineKeyboardButton("ℹ️ Інформація підписано", callback_data=f"proj_info_{project_id}")],
+            [InlineKeyboardButton("ℹ️ Інформація", callback_data=f"proj_info_{project_id}")],
             [InlineKeyboardButton("🔙 До списку", callback_data="proj_list")]
         ])
 
@@ -43,6 +43,9 @@ def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, ba
         # Row 2: User data
         [
             InlineKeyboardButton("💰 Мої внески", callback_data=f"proj_claims_{project_id}"),
+            InlineKeyboardButton("💸 Зробити внесок", callback_data=f"contrib_add_{project_id}")
+        ],
+        [
             InlineKeyboardButton("📊 Статистика", callback_data=f"proj_stats_{project_id}")
         ]
     ]
@@ -53,12 +56,12 @@ def get_project_dashboard_keyboard(project_id: int, is_creator: bool = False, ba
         manage_row.append(InlineKeyboardButton("⚙️ Керування", callback_data=f"proj_manage_{project_id}"))
     
     manage_row.append(InlineKeyboardButton("✏️ Редагувати", callback_data=f"proj_edit_{project_id}"))
-    keyboard.append(manage_row)
+    if is_creator:
+        keyboard.append(manage_row)
     
     keyboard.extend([
         # Row 4: Extra
         [
-            InlineKeyboardButton("⚙️ Налаштування", callback_data=f"proj_settings_{project_id}"),
             InlineKeyboardButton("📤 Поділитись", callback_data=f"proj_share_{project_id}")
         ],
         # Row 5: Navigation
@@ -78,6 +81,8 @@ def get_project_management_keyboard(project_id: int) -> InlineKeyboardMarkup:
         [InlineKeyboardButton("➕ Додати предмет", callback_data=f"item_add_{project_id}")],
         [InlineKeyboardButton("📁 Нова категорія", callback_data=f"cat_add_{project_id}")],
         [InlineKeyboardButton("🗑️ Видалити елемент", callback_data=f"item_del_list_{project_id}")],
+
+        [InlineKeyboardButton("⛔ ВИДАЛИТИ ПРОЕКТ ⛔", callback_data=f"proj_delete_ask_{project_id}")],
         [InlineKeyboardButton("🔙 Назад до проекту", callback_data=f"proj_view_{project_id}")]
     ]
     return InlineKeyboardMarkup(keyboard)

@@ -107,6 +107,16 @@ async def create_project(
     return project
 
 
+async def delete_project(session: AsyncSession, project_id: int) -> bool:
+    """Delete a project and all associated data."""
+    project = await get_project_by_id(session, project_id)
+    if project:
+        await session.delete(project)
+        await session.flush()
+        return True
+    return False
+
+
 async def get_project_by_id(session: AsyncSession, project_id: int) -> Optional[Project]:
     """Get project by ID with all relationships loaded."""
     result = await session.execute(
