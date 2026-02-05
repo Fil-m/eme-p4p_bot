@@ -13,6 +13,8 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN must be set in Environment Variables or .env file")
 
+OWNER_ID = os.getenv("OWNER_ID")
+
 # Database settings
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite+aiosqlite:///{BASE_DIR}/data/eme_p4p.db")
 

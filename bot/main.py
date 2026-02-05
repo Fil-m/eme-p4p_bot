@@ -22,6 +22,19 @@ async def post_init(application):
     await create_tables()
     logger.info("Database tables verified.")
 
+    # Attach Telegram Log Handler
+    from bot.utils.logger import TelegramLogHandler
+    from config.settings import OWNER_ID
+    
+    if OWNER_ID:
+        tg_handler = TelegramLogHandler(application.bot)
+        # Attach to the root logger or specific loggers
+        root_logger = logging.getLogger()
+        root_logger.addHandler(tg_handler)
+        logger.info(f"Telegram Error Reporting enabled for Owner ID: {OWNER_ID}")
+    else:
+        logger.warning("OWNER_ID not set. Telegram Error Reporting disabled.")
+
 def main():
     """Main function to start the bot."""
     # Step 1: Initialize database engine
